@@ -1,0 +1,54 @@
+{
+  "name": "plotline",
+  "version": "1.0.0",
+  "description": "Plotline - a fast desktop graphing calculator",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "start": "vite build && electron .",
+    "test": "vitest run",
+    "dist": "vite build && node scripts/package.cjs"
+  },
+  "author": "Plotline",
+  "license": "MIT",
+  "type": "module",
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2",
+    "mathlive": "^0.111.4"
+  },
+  "build": {
+    "appId": "app.plotline.calculator",
+    "productName": "Plotline",
+    "files": [
+      "dist/**",
+      "electron/main.cjs",
+      "electron/preload.cjs",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "linux": {
+      "target": [
+        "dir"
+      ],
+      "category": "Education",
+      "icon": "build/icon.png"
+    },
+    "fileAssociations": [
+      {
+        "ext": "plotline",
+        "name": "Plotline Graph",
+        "mimeType": "application/x-plotline",
+        "icon": "build/icon.png"
+      }
+    ],
+    "electronDist": "node_modules/electron/dist"
+  }
+}
