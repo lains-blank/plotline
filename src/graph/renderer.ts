@@ -38,6 +38,33 @@ const DARK: Theme = {
 type Curve1D = { axis: 'x' | 'y'; f: (u: number) => number };
 type CurveImp = { F: (x: number, y: number) => number };
 
+/**
+ * The simplest number within half a pixel of v: 0 if reachable, otherwise the multiple of the
+ * largest power of ten that fits (like Desmos' trace, so scrubbing across an axis reads exactly 0).
+ */
+export function niceAt(v: number, unitsPerPx: number): number {
+  if (!Number.isFinite(v) || !(unitsPerPx > 0)) return v;
+  const lo = v - unitsPerPx / 2,
+    hi = v + unitsPerPx / 2;
+  if (lo <= 0 && hi >= 0) return 0;
+  let q = Math.pow(10, Math.ceil(Math.log10(hi - lo)));
+  for (let i = 0; i < 40; i++) {
+    // nearest multiple of q to v if it fits, else the first one in range
+    let m = Math.round(v / q) * q;
+    if (m < lo || m > hi) m = Math.ceil(lo / q) * q;
+    if (m <= hi) return Number(m.toPrecision(15));
+    q /= 10;
+  }
+  return v;
+}
+
+/** Remove floating-point leftovers from a computed value (3·0.1 − 0.3 → 0, 0.30000000000000004 → 0.3) */
+export function cleanValue(v: number, scale: number, viewSpan: number): number {
+  if (!Number.isFinite(v)) return v;
+  if (Math.abs(v) < Math.min(1e-12 * Math.max(1, Math.abs(scale)), 1e-6 * viewSpan)) return 0;
+  return Number(v.toPrecision(13));
+}
+
 export interface POI {
   x: number;
   y: number;
@@ -984,6 +1011,33 @@ export class GraphView {
     return best;
   }
 
+  /** Trace point on y = f(x) (or x = f(y)) under the pointer, with a clean independent coordinate */
+  private traceExplicit(g: Graph, sub: number, sx: number, sy: number): TraceTarget {
+    const fr = this.frame();
+    const ux = (fr.xmax - fr.xmin) / fr.W;
+    const uy = (fr.ymax - fr.ymin) / fr.H;
+    const f = (u: number): number => {
+      const r = (g as Extract<Graph, { kind: 'explicit' }>).fn(u);
+      return (g as Extract<Graph, { kind: 'explicit' }>).list ? r[sub] : r;
+    };
+    if (g.kind === 'explicit' && g.axis === 'x') {
+      const wy = niceAt(fromSY(fr, sy), uy);
+      const wx = cleanValue(f(wy), wy, fr.xmax - fr.xmin);
+      return { graph: g, sub, sx: toSX(fr, wx), sy: toSY(fr, wy), wx, wy };
+    }
+    const wx = niceAt(fromSX(fr, sx), ux);
+    const wy = cleanValue(f(wx), wx, fr.ymax - fr.ymin);
+    return { graph: g, sub, sx: toSX(fr, wx), sy: toSY(fr, wy), wx, wy };
+  }
+
+  /** Clean the coordinates of a trace point found on a drawn curve (implicit, parametric, polar) */
+  private tidyTrace(t: TraceTarget): TraceTarget {
+    const fr = this.frame();
+    const wx = niceAt(t.wx, (fr.xmax - fr.xmin) / fr.W);
+    const wy = niceAt(t.wy, (fr.ymax - fr.ymin) / fr.H);
+    return { ...t, wx, wy, sx: toSX(fr, wx), sy: toSY(fr, wy) };
+  }
+
   private nearestPoint(sx: number, sy: number, maxDist: number, draggableOnly: boolean) {
     const fr = this.frame();
     let best: { graph: Graph; idx: number; x: number; y: number } | null = null;
@@ -1097,7 +1151,7 @@ export class GraphView {
       const ptAny = this.nearestPoint(p.x, p.y, touch ? 20 : 10, false);
       if (t || ptAny) {
         this.mode = 'trace';
-        this.trace = t;
+        this.trace = t && (t.graph.kind === 'explicit' ? this.traceExplicit(t.graph, t.sub, p.x, p.y) : this.tidyTrace(t));
         if (ptAny && (!t || Math.hypot(toSX(this.frame(), ptAny.x) - p.x, toSY(this.frame(), ptAny.y) - p.y) < 8)) {
           this.trace = { graph: ptAny.graph, sub: 0, sx: p.x, sy: p.y, wx: ptAny.x, wy: ptAny.y };
         }
@@ -1173,11 +1227,8 @@ export class GraphView {
       }
       if (this.mode === 'trace' && this.trace) {
         const g = this.trace.graph;
-        const fr = this.frame();
-        if (g.kind === 'explicit' && g.axis === 'y') {
-          const wx = fromSX(fr, p.x);
-          const v = g.list ? g.fn(wx)[this.trace.sub] : g.fn(wx);
-          this.trace = { ...this.trace, wx, wy: v, sx: p.x, sy: toSY(fr, v) };
+        if (g.kind === 'explicit') {
+          this.trace = this.traceExplicit(g, this.trace.sub, p.x, p.y);
         } else {
           // follow the same curve
           const c = this.curves.find((c) => c.graph === g && c.sub === this.trace!.sub);
@@ -1186,7 +1237,7 @@ export class GraphView {
             this.curves = [c];
             const t = this.nearestCurve(p.x, p.y, 1e9);
             this.curves = saved;
-            if (t) this.trace = t;
+            if (t) this.trace = this.tidyTrace(t);
           }
         }
         this.invalidateOverlay();
