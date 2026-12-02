@@ -29,11 +29,11 @@ interface GBase {
 }
 export type Graph = GBase &
   (
-    | { kind: 'explicit'; axis: 'x' | 'y'; fn: (v: number) => any; list: boolean }
+    | { kind: 'explicit'; axis: 'x' | 'y'; fn: (v: number) => any; list: boolean; /** exact derivative, for maxima/minima */ dfn?: (v: number) => any }
     | {
         kind: 'ineq';
         axis: 'x' | 'y';
-        bounds: { fn: (v: number) => number; side: 'lower' | 'upper'; strict: boolean }[];
+        bounds: { fn: (v: number) => number; dfn?: (v: number) => number; side: 'lower' | 'upper'; strict: boolean }[];
       }
     | { kind: 'implicit'; fn: (x: number, y: number) => any; list: boolean; strict?: boolean }
     | { kind: 'region'; margin: (x: number, y: number) => number; bounds: { fn: (x: number, y: number) => number; strict: boolean }[] }
@@ -340,6 +340,16 @@ export class Engine {
     }
   }
 
+  /** Exact derivative of a plotted expression with respect to its variable (undefined if it can't be built) */
+  private derivOf(node: Node, iv: string): ((u: number) => any) | undefined {
+    try {
+      const c = this.compile({ t: 'deriv', v: iv, body: node }, [iv], [{ name: iv, code: iv }]);
+      return c.type === 'n' || c.type === 'L' ? c.fn : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   // ---------- definitions ----------
   private varDef(item: ExprItem, name: string, rhs: Node): Def {
     const deps = allNames(rhs);
@@ -410,7 +420,7 @@ export class Engine {
           const call: Node = { t: 'call', name, args: [{ t: 'id', name: v }], paren: true };
           const c = this.compile(call, [v], [{ name: v, code: v }]);
           if (c.type === 'n' || c.type === 'L') {
-            this.graphs.push({ kind: 'explicit', axis: v === 'x' ? 'y' : 'x', fn: c.fn, list: c.type === 'L', itemId: item.id, style: item });
+            this.graphs.push({ kind: 'explicit', axis: v === 'x' ? 'y' : 'x', fn: c.fn, dfn: this.derivOf(call, v), list: c.type === 'L', itemId: item.id, style: item });
             if (v === 'x' && c.type === 'n') o.canTable = { fn: name, name };
           }
         }
@@ -524,7 +534,7 @@ export class Engine {
         const model = subst(rhs, new Map([[listVars[0], { t: 'id', name: 'x' } as Node]]));
         try {
           const c = this.compile(model, ['x'], [{ name: 'x', code: 'x' }]);
-          if (c.type === 'n') this.graphs.push({ kind: 'explicit', axis: 'y', fn: c.fn, list: false, itemId: item.id, style: item });
+          if (c.type === 'n') this.graphs.push({ kind: 'explicit', axis: 'y', fn: c.fn, dfn: this.derivOf(model, 'x'), list: false, itemId: item.id, style: item });
         } catch {
           /* ignore */
         }
@@ -714,7 +724,7 @@ export class Engine {
       if (hasX && !hasY && !hasPolar) {
         const c = this.compile(e, ['x'], [{ name: 'x', code: 'x' }]);
         if (c.type !== 'n' && c.type !== 'L') throw new MathError(`Can't graph a ${c.type === 'p' || c.type === 'P' ? 'point' : 'condition'} with x`);
-        push({ ...base, kind: 'explicit', axis: 'y', fn: c.fn, list: c.type === 'L' });
+        push({ ...base, kind: 'explicit', axis: 'y', fn: c.fn, dfn: this.derivOf(e, 'x'), list: c.type === 'L' });
         return;
       }
       if (hasY && !hasX && !hasPolar) throw new MathError('Try adding "x =" to graph this');
@@ -756,7 +766,7 @@ export class Engine {
           if (otherFree.has('t') && !this.env.globals.has('t')) throw new MathError('t is only for parametric points');
           const c = this.compile(other, [iv], [{ name: iv, code: iv }]);
           if (c.type !== 'n' && c.type !== 'L') throw new MathError('Expected a number');
-          push({ ...base, kind: 'explicit', axis: v, fn: c.fn, list: c.type === 'L' });
+          push({ ...base, kind: 'explicit', axis: v, fn: c.fn, dfn: this.derivOf(other, iv), list: c.type === 'L' });
           return;
         }
       }
@@ -788,7 +798,7 @@ export class Engine {
       const yi = items.findIndex((n) => isVar(n, v));
       if (yi < 0) continue;
       if (!items.every((_, i) => i === yi || lacks(frees[i], v, 'r', 'theta'))) continue;
-      const bounds: { fn: (v: number) => number; side: 'lower' | 'upper'; strict: boolean }[] = [];
+      const bounds: { fn: (v: number) => number; dfn?: (v: number) => number; side: 'lower' | 'upper'; strict: boolean }[] = [];
       let ok = true;
       for (let k = 0; k < ops.length; k++) {
         const left = k,
@@ -807,7 +817,7 @@ export class Engine {
         // left < right
         const yIsLeft = left === yi;
         const side: 'lower' | 'upper' = yIsLeft === less ? 'upper' : 'lower';
-        bounds.push({ fn: c.fn, side, strict: strictOf(ops[k]) });
+        bounds.push({ fn: c.fn, dfn: this.derivOf(items[otherIdx], iv), side, strict: strictOf(ops[k]) });
       }
       if (ok && bounds.length) {
         push({ ...base, kind: 'ineq', axis: v, bounds });

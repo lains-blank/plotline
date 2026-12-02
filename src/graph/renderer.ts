@@ -35,7 +35,7 @@ const DARK: Theme = {
   poi: '#9a9a9a',
 };
 
-type Curve1D = { axis: 'x' | 'y'; f: (u: number) => number };
+export type Curve1D = { axis: 'x' | 'y'; f: (u: number) => number; /** exact derivative when available */ df?: (u: number) => number };
 type CurveImp = { F: (x: number, y: number) => number };
 
 /**
@@ -63,6 +63,48 @@ export function cleanValue(v: number, scale: number, viewSpan: number): number {
   if (!Number.isFinite(v)) return v;
   if (Math.abs(v) < Math.min(1e-12 * Math.max(1, Math.abs(scale)), 1e-6 * viewSpan)) return 0;
   return Number(v.toPrecision(13));
+}
+
+/**
+ * Location of a maximum (sign 1) or minimum (sign −1) of c.f inside [a, b]. With the exact derivative
+ * it is where f' changes sign, found to full precision; comparing f values alone can only pin a flat
+ * peak down to ~8 digits (cos x − 1 peaks at 6.283185297 instead of 2π).
+ */
+export function extremumAt(c: Curve1D, a: number, b: number, sign: number): number {
+  if (c.df) {
+    let lo = a,
+      hi = b;
+    let dlo = c.df(lo);
+    const dhi = c.df(hi);
+    if (dlo === 0) return lo;
+    if (dhi === 0) return hi;
+    // rising then falling for a maximum (falling then rising for a minimum)
+    if (Number.isFinite(dlo) && Number.isFinite(dhi) && sign * dlo >= 0 && sign * dhi <= 0) {
+      for (let k = 0; k < 200; k++) {
+        const m = (lo + hi) / 2;
+        if (m === lo || m === hi) break; // adjacent floating-point numbers
+        const dm = c.df(m);
+        if (!Number.isFinite(dm)) break;
+        if (dm === 0) return m;
+        if (dm > 0 === dlo > 0) {
+          lo = m;
+          dlo = dm;
+        } else hi = m;
+      }
+      return Math.abs(c.df(lo)) <= Math.abs(c.df(hi)) ? lo : hi;
+    }
+  }
+  // no usable derivative: golden-section search on f
+  let lo = a,
+    hi = b;
+  const gr = (Math.sqrt(5) - 1) / 2;
+  for (let k = 0; k < 60; k++) {
+    const m1 = hi - gr * (hi - lo),
+      m2 = lo + gr * (hi - lo);
+    if (sign * c.f(m1) > sign * c.f(m2)) hi = m2;
+    else lo = m1;
+  }
+  return (lo + hi) / 2;
 }
 
 export interface POI {
@@ -711,13 +753,13 @@ export class GraphView {
       if (g.style.hidden) continue;
       const e = get(g.itemId);
       if (g.kind === 'explicit') {
-        if (!g.list) e.c1.push({ axis: g.axis, f: g.fn });
+        if (!g.list) e.c1.push({ axis: g.axis, f: g.fn, df: g.dfn });
         else {
           const n = this.listCount(g.fn, [0]);
-          for (let i = 0; i < Math.min(n, 20); i++) e.c1.push({ axis: g.axis, f: (u: number) => g.fn(u)[i] });
+          for (let i = 0; i < Math.min(n, 20); i++) e.c1.push({ axis: g.axis, f: (u: number) => g.fn(u)[i], df: g.dfn && ((u: number) => g.dfn!(u)[i]) });
         }
       } else if (g.kind === 'ineq') {
-        for (const b of g.bounds) e.c1.push({ axis: g.axis, f: b.fn });
+        for (const b of g.bounds) e.c1.push({ axis: g.axis, f: b.fn, df: b.dfn });
       } else if (g.kind === 'implicit') {
         if (!g.list) e.ci.push({ F: g.fn });
         else {
@@ -836,29 +878,42 @@ export class GraphView {
       const us = Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n);
       const vs = us.map((u) => c.f(u));
       const span = c.axis === 'y' ? fr.ymax - fr.ymin : fr.xmax - fr.xmin;
-      for (let i = 1; i < n; i++) {
-        const p = vs[i - 1],
-          q = vs[i],
-          r = vs[i + 1];
-        if (!Number.isFinite(p) || !Number.isFinite(q) || !Number.isFinite(r) || q === r) continue;
-        const isMax = q > p && q >= r;
-        const isMin = q < p && q <= r;
-        if (!isMax && !isMin) continue;
-        const sign = isMax ? 1 : -1;
-        let lo = us[i - 1],
-          hi = us[i + 1];
-        const gr = (Math.sqrt(5) - 1) / 2;
-        for (let k = 0; k < 60; k++) {
-          const m1 = hi - gr * (hi - lo),
-            m2 = lo + gr * (hi - lo);
-          if (sign * c.f(m1) > sign * c.f(m2)) hi = m2;
-          else lo = m1;
+      const extremumKind = (isMax: boolean) =>
+        c.axis === 'y' ? (isMax ? 'maximum' : 'minimum') : isMax ? 'rightmost point' : 'leftmost point';
+      if (c.df) {
+        // where the exact derivative changes sign: works at any zoom, even where f looks flat
+        const ds = us.map((u) => c.df!(u));
+        for (let i = 0; i < n; i++) {
+          const d0 = ds[i],
+            d1 = ds[i + 1];
+          if (!Number.isFinite(d0) || !Number.isFinite(d1)) continue;
+          const isMax = d0 > 0 && d1 <= 0;
+          const isMin = d0 < 0 && d1 >= 0;
+          if (!isMax && !isMin) continue;
+          const sign = isMax ? 1 : -1;
+          const u = extremumAt(c, us[i], us[i + 1], sign);
+          const v = c.f(u);
+          // must be a real peak of a continuous curve, not a pole or jump (e.g. 1/x² at 0)
+          const near = isMax ? Math.max(vs[i], vs[i + 1]) : Math.min(vs[i], vs[i + 1]);
+          if (!Number.isFinite(v) || !Number.isFinite(near) || Math.abs(v - near) > span * 0.05) continue;
+          const P = pt(c, u);
+          add(P[0], P[1], extremumKind(isMax));
         }
-        const u = (lo + hi) / 2;
-        const v = c.f(u);
-        if (Math.abs(v - q) > span * 0.05) continue; // cusp of a discontinuity
-        const P = pt(c, u);
-        add(P[0], P[1], c.axis === 'y' ? (isMax ? 'maximum' : 'minimum') : isMax ? 'rightmost point' : 'leftmost point');
+      } else {
+        for (let i = 1; i < n; i++) {
+          const p = vs[i - 1],
+            q = vs[i],
+            r = vs[i + 1];
+          if (!Number.isFinite(p) || !Number.isFinite(q) || !Number.isFinite(r) || q === r) continue;
+          const isMax = q > p && q >= r;
+          const isMin = q < p && q <= r;
+          if (!isMax && !isMin) continue;
+          const u = extremumAt(c, us[i - 1], us[i + 1], isMax ? 1 : -1);
+          const v = c.f(u);
+          if (Math.abs(v - q) > span * 0.05) continue; // cusp of a discontinuity
+          const P = pt(c, u);
+          add(P[0], P[1], extremumKind(isMax));
+        }
       }
       // intersections with other 1-D curves and with implicit curves / inequality boundaries
       for (const d of otherC1) {
