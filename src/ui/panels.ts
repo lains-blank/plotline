@@ -2,6 +2,7 @@
 import { EXAMPLES } from '../doc';
 import { regIconPath, REG_MODELS } from '../math/regmodels';
 import { toLatexNumber } from '../math/format';
+import { isMac, shortcutLabel } from '../platform';
 import { COLORS, Settings, Style, Viewport } from '../types';
 import { closePopover, h, openModal, openPopover } from './dom';
 
@@ -255,7 +256,7 @@ export function openHelp() {
   for (const [title, rows] of HELP) {
     c.append(h('h3', {}, title));
     const t = h('table');
-    for (const [a, b] of rows) t.append(h('tr', {}, h('td', {}, a), h('td', {}, b)));
+    for (const [a, b] of rows) t.append(h('tr', {}, h('td', {}, shortcutLabel(a, isMac())), h('td', {}, b)));
     c.append(t);
   }
   close = openModal(c);

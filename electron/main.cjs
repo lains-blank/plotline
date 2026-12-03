@@ -2,24 +2,13 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
+const { buildMenuTemplate } = require('./menu.cjs');
+const { fileFromArgv } = require('./args.cjs');
 
 const isDev = !!process.env.VITE_DEV_SERVER_URL;
 let win = null;
 let pendingFile = null; // file to open once the renderer has loaded
 let rendererReady = false;
-
-/** Find a graph file among command-line arguments */
-function fileFromArgv(argv, cwd = process.cwd()) {
-  const args = argv.slice(app.isPackaged ? 1 : 2);
-  for (let i = args.length - 1; i >= 0; i--) {
-    let a = args[i];
-    if (!a || a.startsWith('-')) continue;
-    if (a.startsWith('file://')) a = decodeURIComponent(new URL(a).pathname);
-    if (!/\.(plotline|json)$/i.test(a)) continue;
-    return path.resolve(cwd, a);
-  }
-  return null;
-}
 
 async function openPath(p) {
   let payload;
@@ -41,7 +30,7 @@ if (!isPrimary) {
   app.quit();
 } else {
   app.on('second-instance', (_e, argv, cwd) => {
-    const f = fileFromArgv(argv, cwd);
+    const f = fileFromArgv(argv, cwd, app.isPackaged);
     if (f) openPath(f);
     else if (win) {
       if (win.isMinimized()) win.restore();
@@ -60,56 +49,7 @@ function send(cmd) {
 }
 
 function buildMenu() {
-  const template = [
-    {
-      label: 'File',
-      submenu: [
-        { label: 'New Graph', accelerator: 'CmdOrCtrl+N', click: () => send('new') },
-        { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: () => send('open') },
-        { type: 'separator' },
-        { label: 'Save', accelerator: 'CmdOrCtrl+S', click: () => send('save') },
-        { label: 'Save As…', accelerator: 'CmdOrCtrl+Shift+S', click: () => send('saveAs') },
-        { label: 'Export Image…', accelerator: 'CmdOrCtrl+E', click: () => send('exportPng') },
-        { type: 'separator' },
-        { role: 'quit' },
-      ],
-    },
-    {
-      label: 'Edit',
-      submenu: [
-        { label: 'Undo', accelerator: 'CmdOrCtrl+Z', registerAccelerator: false, click: () => send('undo') },
-        { label: 'Redo', accelerator: 'CmdOrCtrl+Shift+Z', registerAccelerator: false, click: () => send('redo') },
-        { type: 'separator' },
-        { role: 'cut' },
-        { role: 'copy' },
-        { role: 'paste' },
-        { role: 'selectAll' },
-      ],
-    },
-    {
-      label: 'View',
-      submenu: [
-        { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: () => send('zoomIn') },
-        { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: () => send('zoomOut') },
-        { label: 'Default Viewport', accelerator: 'CmdOrCtrl+0', click: () => send('home') },
-        { type: 'separator' },
-        { label: 'Toggle Expression Panel', accelerator: 'CmdOrCtrl+B', click: () => send('togglePanel') },
-        { label: 'Toggle Keypad', accelerator: 'CmdOrCtrl+K', click: () => send('toggleKeypad') },
-        { label: 'Toggle Dark Mode', accelerator: 'CmdOrCtrl+Shift+D', click: () => send('toggleTheme') },
-        { type: 'separator' },
-        { role: 'togglefullscreen' },
-        ...(isDev ? [{ role: 'toggleDevTools' }, { role: 'reload' }] : [{ role: 'toggleDevTools' }]),
-      ],
-    },
-    {
-      label: 'Help',
-      submenu: [
-        { label: 'Syntax & Shortcuts', accelerator: 'F1', click: () => send('help') },
-        { label: 'Examples', click: () => send('examples') },
-      ],
-    },
-  ];
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  Menu.setApplicationMenu(Menu.buildFromTemplate(buildMenuTemplate(process.platform, isDev, send)));
 }
 
 const FILTERS = [
@@ -199,7 +139,7 @@ function createWindow() {
 app.whenReady().then(() => {
   if (!isPrimary) return;
   buildMenu();
-  const f = fileFromArgv(process.argv);
+  const f = fileFromArgv(process.argv, process.cwd(), app.isPackaged);
   if (f) openPath(f);
   createWindow();
   app.on('activate', () => {

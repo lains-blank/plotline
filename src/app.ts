@@ -8,6 +8,7 @@ import { defaultSlider, snapValue, valueToT } from './slider';
 import { parseCellGrid, parseTabular, PastedTable } from './paste';
 import { allocParams, regModel, regressionLatex } from './math/regmodels';
 import { displayName, nameToLatex } from './math/names';
+import { isMac, shortcutLabel } from './platform';
 import { COLORS } from './types';
 import type { ExprItem, GraphDoc, Item, Settings, SliderCfg, Style, TableItem, Viewport } from './types';
 import { closePopover, h, ICONS, menu, openPopover, toast } from './ui/dom';
@@ -992,6 +993,8 @@ export class App implements AppApi {
   }
 
   private bindChrome() {
+    // shortcut hints read ⌘/⇧ on macOS
+    if (isMac()) for (const el of document.querySelectorAll<HTMLElement>('#app [title]')) el.title = shortcutLabel(el.title, true);
     const $ = (id: string) => document.getElementById(id)!;
     $('btn-new').onclick = () => this.command('new');
     $('btn-open').onclick = () => this.command('open');
