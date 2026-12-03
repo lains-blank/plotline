@@ -4,11 +4,22 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const { buildMenuTemplate } = require('./menu.cjs');
 const { fileFromArgv } = require('./args.cjs');
+const { createDispatcher } = require('./dispatch.cjs');
 
 const isDev = !!process.env.VITE_DEV_SERVER_URL;
 let win = null;
-let pendingFile = null; // file to open once the renderer has loaded
-let rendererReady = false;
+// menu commands and opened files go through here: held until the page loads, and on macOS
+// (where closing the window keeps the app running) a new window is opened for them
+const dispatcher = createDispatcher(() => {
+  if (app.isReady() && !dispatcher.window()) createWindow();
+});
+
+function showWindow() {
+  const w = dispatcher.window();
+  if (!w) return;
+  if (w.isMinimized()) w.restore();
+  w.focus();
+}
 
 async function openPath(p) {
   let payload;
@@ -17,11 +28,8 @@ async function openPath(p) {
   } catch (e) {
     payload = { path: p, error: String(e.message || e) };
   }
-  if (win && rendererReady) {
-    win.webContents.send('open-file', payload);
-    if (win.isMinimized()) win.restore();
-    win.focus();
-  } else pendingFile = payload;
+  dispatcher.send('open-file', payload);
+  showWindow();
 }
 
 // One window: launching Plotline again with a file opens it in the running instance
@@ -32,10 +40,8 @@ if (!isPrimary) {
   app.on('second-instance', (_e, argv, cwd) => {
     const f = fileFromArgv(argv, cwd, app.isPackaged);
     if (f) openPath(f);
-    else if (win) {
-      if (win.isMinimized()) win.restore();
-      win.focus();
-    }
+    else if (dispatcher.window()) showWindow();
+    else if (app.isReady()) createWindow();
   });
 }
 // macOS: files opened from Finder
@@ -45,7 +51,7 @@ app.on('open-file', (e, p) => {
 });
 
 function send(cmd) {
-  if (win) win.webContents.send('menu', cmd);
+  dispatcher.send('menu', cmd);
 }
 
 function buildMenu() {
@@ -106,14 +112,16 @@ function createWindow() {
       sandbox: true,
     },
   });
-  win.webContents.on('did-finish-load', () => {
-    rendererReady = true;
-    if (pendingFile) {
-      win.webContents.send('open-file', pendingFile);
-      pendingFile = null;
+  const w = win;
+  dispatcher.attach(w);
+  w.webContents.on('did-finish-load', () => dispatcher.setReady(true));
+  w.webContents.on('did-start-loading', () => dispatcher.setReady(false));
+  w.on('closed', () => {
+    if (win === w) {
+      win = null;
+      dispatcher.closed();
     }
   });
-  win.webContents.on('did-start-loading', () => (rendererReady = false));
   win.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
     return { action: 'deny' };
@@ -140,10 +148,10 @@ app.whenReady().then(() => {
   if (!isPrimary) return;
   buildMenu();
   const f = fileFromArgv(process.argv, process.cwd(), app.isPackaged);
-  if (f) openPath(f);
   createWindow();
+  if (f) openPath(f);
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (!dispatcher.window()) createWindow();
   });
 });
 
