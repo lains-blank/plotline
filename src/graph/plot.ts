@@ -28,6 +28,20 @@ export function fromSY(f: Frame, sy: number) {
 }
 
 /**
+ * Multiples k of `step` with min ≤ k·step ≤ max (grid lines and axis labels). Far from the origin
+ * k can grow past where k + 1 === k, so the list also stops there and at `limit` entries.
+ */
+export function gridTicks(min: number, max: number, step: number, limit = 2000): number[] {
+  const out: number[] = [];
+  if (!(step > 0) || !Number.isFinite(min) || !Number.isFinite(max)) return out;
+  for (let k = Math.ceil(min / step); k * step <= max; k++) {
+    out.push(k);
+    if (k + 1 === k || out.length >= limit) break;
+  }
+  return out;
+}
+
+/**
  * Adaptive sampling of an explicit function.
  * axis 'y': y = fn(x); axis 'x': x = fn(y).
  */
@@ -281,6 +295,19 @@ function makeGrid(F: (x: number, y: number) => number, fr: Frame, cell: number):
   return { cols, rows, cell, vals, xs, ys };
 }
 
+/** Grids already evaluated during one render, by function (a region's fill and boundary share one) */
+export type GridMemo = Map<(x: number, y: number) => number, { grid: Grid; es: EdgeSolver }>;
+
+function gridFor(F: (x: number, y: number) => number, fr: Frame, cell: number, memo?: GridMemo) {
+  let c = memo?.get(F);
+  if (!c || c.grid.cell !== cell) {
+    const grid = makeGrid(F, fr, cell);
+    c = { grid, es: new EdgeSolver(grid, F) };
+    memo?.set(F, c);
+  }
+  return c;
+}
+
 // segment table: for case index (TL=8,TR=4,BR=2,BL=1) list of edge pairs; edges: 0=top 1=right 2=bottom 3=left
 const CASES: number[][][] = [
   [], [[3, 2]], [[2, 1]], [[3, 1]], [[0, 1]], [[3, 0], [2, 1]], [[0, 2]], [[3, 0]],
@@ -293,8 +320,6 @@ class EdgeSolver {
   constructor(
     public g: Grid,
     public F: (x: number, y: number) => number,
-    public fr: Frame,
-    public refine: boolean,
   ) {
     const { cols, rows } = g;
     this.hx = new Float64Array(cols * (rows + 1)).fill(NaN);
@@ -311,7 +336,6 @@ class EdgeSolver {
       va = fa,
       vb = fb;
     let s = va / (va - vb);
-    if (!this.refine) return s;
     let side = 0;
     for (let it = 0; it < 6; it++) {
       const vs = eval1(s);
@@ -410,20 +434,33 @@ class EdgeSolver {
 }
 
 /** Implicit curve F(x,y)=0 → polylines (screen coords) */
-export function marchImplicit(F: (x: number, y: number) => number, fr: Frame, cell = 4): Polyline[] {
-  const g = makeGrid(F, fr, cell);
-  const es = new EdgeSolver(g, F, fr, true);
+export function marchImplicit(F: (x: number, y: number) => number, fr: Frame, cell = 4, memo?: GridMemo): Polyline[] {
+  const { grid: g, es } = gridFor(F, fr, cell, memo);
   const { cols, rows, vals } = g;
   const W1 = cols + 1;
-  const adj = new Map<number, number[]>();
-  const pts = new Map<number, [number, number]>();
-  const link = (a: number, b: number) => {
-    let l = adj.get(a);
-    if (!l) adj.set(a, (l = []));
-    l.push(b);
-    let m = adj.get(b);
-    if (!m) adj.set(b, (m = []));
-    m.push(a);
+  // Crossing points live on grid edges. An edge is shared by at most two cells and each cell joins
+  // it to one other edge, so every point has at most two neighbours (slots A and B). Points are
+  // numbered in the order they are first linked; `index` maps a grid edge to its point.
+  const index = new Map<number, number>();
+  const px: number[] = [];
+  const py: number[] = [];
+  const nbA: number[] = [];
+  const nbB: number[] = [];
+  const pointOn = (edge: number, p: [number, number]) => {
+    let k = index.get(edge);
+    if (k === undefined) {
+      k = px.length;
+      index.set(edge, k);
+      px.push(p[0]);
+      py.push(p[1]);
+      nbA.push(-1);
+      nbB.push(-1);
+    }
+    return k;
+  };
+  const attach = (a: number, b: number) => {
+    if (nbA[a] < 0) nbA[a] = b;
+    else nbB[a] = b;
   };
   for (let j = 0; j < rows; j++) {
     for (let i = 0; i < cols; i++) {
@@ -446,57 +483,48 @@ export function marchImplicit(F: (x: number, y: number) => number, fr: Frame, ce
         const p1 = es.edgePoint(i, j, e1);
         const p2 = es.edgePoint(i, j, e2);
         if (!p1 || !p2) continue;
-        const id1 = es.edgeId(i, j, e1);
-        const id2 = es.edgeId(i, j, e2);
-        pts.set(id1, p1);
-        pts.set(id2, p2);
-        link(id1, id2);
+        const k1 = pointOn(es.edgeId(i, j, e1), p1);
+        const k2 = pointOn(es.edgeId(i, j, e2), p2);
+        attach(k1, k2);
+        attach(k2, k1);
       }
     }
   }
-  // chain into polylines
+  // chain into polylines, walking each link once (usedA/usedB mark a point's two slots)
+  const n = px.length;
+  const usedA = new Uint8Array(n);
+  const usedB = new Uint8Array(n);
   const out: Polyline[] = [];
-  const used = new Set<string>();
-  const key = (a: number, b: number) => (a < b ? `${a},${b}` : `${b},${a}`);
   const walk = (start: number) => {
-    const line: Polyline = [];
-    const p0 = pts.get(start)!;
-    line.push(p0[0], p0[1]);
-    let prev = -1;
+    const line: Polyline = [px[start], py[start]];
     let cur = start;
     while (true) {
-      const nbrs = adj.get(cur)!;
-      let nxt = -1;
-      for (const n of nbrs) {
-        if (n !== prev && !used.has(key(cur, n))) {
-          nxt = n;
-          break;
-        }
-      }
-      if (nxt < 0) {
-        // allow going back along a duplicate edge
-        for (const n of nbrs) if (!used.has(key(cur, n))) nxt = n;
-        if (nxt < 0) break;
-      }
-      used.add(key(cur, nxt));
-      const p = pts.get(nxt)!;
-      line.push(p[0], p[1]);
-      prev = cur;
+      let nxt: number;
+      if (!usedA[cur]) {
+        usedA[cur] = 1;
+        nxt = nbA[cur];
+      } else if (nbB[cur] >= 0 && !usedB[cur]) {
+        usedB[cur] = 1;
+        nxt = nbB[cur];
+      } else break;
+      // mark the same link from the other end
+      if (nbA[nxt] === cur && !usedA[nxt]) usedA[nxt] = 1;
+      else usedB[nxt] = 1;
+      line.push(px[nxt], py[nxt]);
       cur = nxt;
       if (cur === start) break;
     }
     if (line.length >= 4) out.push(line);
   };
-  // start from endpoints first (degree 1) so open curves come out whole
-  for (const [id, nb] of adj) if (nb.length === 1 && !used.has(key(id, nb[0]))) walk(id);
-  for (const [id, nb] of adj) for (const n of nb) if (!used.has(key(id, n))) walk(id);
+  // start from endpoints first (one neighbour) so open curves come out whole
+  for (let k = 0; k < n; k++) if (nbB[k] < 0 && !usedA[k]) walk(k);
+  for (let k = 0; k < n; k++) while (!usedA[k] || (nbB[k] >= 0 && !usedB[k])) walk(k);
   return out;
 }
 
 /** Fill region where G(x,y) > 0. Draws into the given path. */
-export function fillRegion(ctx: CanvasRenderingContext2D, G: (x: number, y: number) => number, fr: Frame, cell = 4) {
-  const g = makeGrid(G, fr, cell);
-  const es = new EdgeSolver(g, G, fr, true);
+export function fillRegion(ctx: CanvasRenderingContext2D, G: (x: number, y: number) => number, fr: Frame, cell = 4, memo?: GridMemo) {
+  const { grid: g, es } = gridFor(G, fr, cell, memo);
   const { cols, rows, vals } = g;
   const W1 = cols + 1;
   const inside = (v: number) => v > 0;
@@ -572,15 +600,10 @@ export function fillExplicitIneq(
   let bot: number[] = [];
   const flush = () => {
     if (top.length >= 4) {
-      if (axis === 'y') {
-        ctx.moveTo(top[0], top[1]);
-        for (let k = 2; k < top.length; k += 2) ctx.lineTo(top[k], top[k + 1]);
-        for (let k = bot.length - 2; k >= 0; k -= 2) ctx.lineTo(bot[k], bot[k + 1]);
-      } else {
-        ctx.moveTo(top[0], top[1]);
-        for (let k = 2; k < top.length; k += 2) ctx.lineTo(top[k], top[k + 1]);
-        for (let k = bot.length - 2; k >= 0; k -= 2) ctx.lineTo(bot[k], bot[k + 1]);
-      }
+      // along one bound, back along the other
+      ctx.moveTo(top[0], top[1]);
+      for (let k = 2; k < top.length; k += 2) ctx.lineTo(top[k], top[k + 1]);
+      for (let k = bot.length - 2; k >= 0; k -= 2) ctx.lineTo(bot[k], bot[k + 1]);
       ctx.closePath();
     }
     top = [];

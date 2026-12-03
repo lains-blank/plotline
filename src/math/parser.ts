@@ -763,11 +763,12 @@ class Parser {
     return name;
   }
 
-  group(): Node {
+  /** A braced argument such as {x+1}; `what` names the construct in the error for an empty one */
+  group(what: string): Node {
     const t = this.peek();
     if (t?.k === 'lb') {
       this.next();
-      if (this.peek()?.k === 'rb') throw new MathError('Incomplete fraction');
+      if (this.peek()?.k === 'rb') throw new MathError(`Incomplete ${what}`);
       const saveAbs = this.absDepth;
       this.absDepth = 0;
       const saveD = this.stopAtDiff;
@@ -883,8 +884,8 @@ class Parser {
           const body = this.term();
           return { t: 'deriv', v: dv, body };
         }
-        const a = this.group();
-        const b = this.group();
+        const a = this.group('fraction');
+        const b = this.group('fraction');
         return { t: 'op', op: '/', a, b };
       }
       case 'sqrt': {
@@ -892,10 +893,10 @@ class Parser {
           this.next();
           const n = this.expr();
           this.expectSym(']');
-          const a = this.group();
+          const a = this.group('square root');
           return { t: 'call', name: 'nthroot', args: [a, n], paren: true };
         }
-        return { t: 'call', name: 'sqrt', args: [this.group()], paren: true };
+        return { t: 'call', name: 'sqrt', args: [this.group('square root')], paren: true };
       }
       case 'sum':
       case 'prod': {

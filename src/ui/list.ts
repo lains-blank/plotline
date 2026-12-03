@@ -7,6 +7,7 @@ import { REG_MODELS } from '../math/regmodels';
 import { createMathField, setFieldValue } from '../mathfield';
 import { defaultSlider, snapValue, tToValue, valueToT } from '../slider';
 import type { ExprItem, Item, NoteItem, SliderCfg, TableItem } from '../types';
+import { shouldWriteCell } from './cells';
 import { h, ICONS, svg } from './dom';
 
 export interface AppApi {
@@ -543,7 +544,7 @@ class TableRow extends Row {
           shown.text[r] = v === undefined ? '' : formatNumber(v, 6);
         } else {
           const text = c.values[r] ?? '';
-          if (shown.text[r] === text || inp === active) continue;
+          if (!shouldWriteCell(shown.text[r], text, inp === active)) continue;
           shown.text[r] = text;
         }
         inp.value = shown.text[r];
@@ -711,6 +712,14 @@ export class ExpressionList {
       const row = this.rows.get(it.id);
       if (row) row.update(it, this.app.output(it.id));
     }
+  }
+
+  /** Show a value the app wrote (slider, animation) in an expression's field, unless the user is typing in it */
+  syncField(id: string, latex: string) {
+    const row = this.rows.get(id);
+    if (!(row instanceof ExprRow) || row.mf.value === latex) return;
+    if (document.activeElement === row.mf && performance.now() - row.lastInput < 2000) return;
+    row.mf.setValue(latex, { silenceNotifications: true });
   }
 
   updateRow(id: string) {

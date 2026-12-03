@@ -15,15 +15,9 @@ export function formatNumber(v: number, sig = 10): string {
   if (Number.isInteger(v) && Math.abs(v) < 1e15) return String(v).replace('-', '−');
   const a = Math.abs(v);
   if (a >= 1e12 || a < 1e-6) {
-    const e = Math.floor(Math.log10(a));
-    let m = v / Math.pow(10, e);
-    let ms = trimZeros(m.toPrecision(Math.min(sig, 8)));
-    if (Math.abs(parseFloat(ms)) >= 10) {
-      m /= 10;
-      ms = trimZeros(m.toPrecision(Math.min(sig, 8)));
-      return `${ms.replace('-', '−')}×10${sup(e + 1)}`;
-    }
-    return `${ms.replace('-', '−')}×10${sup(e)}`;
+    // toExponential gives mantissa and exponent directly (dividing by 10^e breaks for subnormals)
+    const [m, e] = v.toExponential(Math.min(sig, 8) - 1).split('e');
+    return `${trimZeros(m).replace('-', '−')}×10${sup(parseInt(e))}`;
   }
   let s = v.toPrecision(sig);
   if (s.includes('e')) s = String(Number(s));

@@ -1,6 +1,7 @@
 // Application controller
-import { DragSpec, Engine, ItemOutput } from './engine';
-import { emptyDoc, EXAMPLES, newColumn, newExpr, newNote, newTable, resetColors, uid } from './doc';
+import { DragSpec, Engine, ItemOutput, Pt } from './engine';
+import { toSX, toSY } from './graph/plot';
+import { emptyDoc, EXAMPLES, newColumn, newExpr, newNote, newTable, resetColors, sanitizeViewport, uid } from './doc';
 import { GraphView, POI } from './graph/renderer';
 import { comparisonSpans, setInclusive } from './math/compare';
 import { numToLatex } from './math/format';
@@ -8,7 +9,7 @@ import { defaultSlider, snapValue, valueToT } from './slider';
 import { parseCellGrid, parseTabular, PastedTable } from './paste';
 import { allocParams, regModel, regressionLatex } from './math/regmodels';
 import { displayName, nameToLatex } from './math/names';
-import { isMac, shortcutLabel } from './platform';
+import { baseName, isMac, shortcutLabel } from './platform';
 import { checkForUpdate } from './update';
 import { COLORS } from './types';
 import type { ExprItem, GraphDoc, Item, Settings, SliderCfg, Style, TableItem, Viewport } from './types';
@@ -231,15 +232,20 @@ export class App implements AppApi {
     const o = this.output(id);
     if (!it || !o?.slider) return;
     const name = o.slider.name;
-    const eq = it.latex.indexOf('=');
-    it.latex = `${eq > 0 ? it.latex.slice(0, eq) : nameToLatex(name)}=${numToLatex(value, 8)}`;
+    this.writeValue(it, name, value);
     this.engine.setValue(name, value);
     this.view.invalidate();
     this.list.updateOutputs();
     this.list.updateRow(id);
-    this.syncField(id, it.latex);
+    this.list.syncField(id, it.latex);
     this.scheduleSave();
     if (commit) this.commitHistory();
+  }
+
+  /** Rewrite a slider's definition with a new value, keeping how its name is written */
+  private writeValue(it: ExprItem, name: string, v: number) {
+    const eq = it.latex.indexOf('=');
+    it.latex = `${eq > 0 ? it.latex.slice(0, eq) : nameToLatex(name)}=${numToLatex(v, 8)}`;
   }
 
   toggleHidden(id: string, colId?: string) {
@@ -383,9 +389,7 @@ export class App implements AppApi {
     const used = new Set([...this.engine.definedBy.keys()]);
     let k = 1;
     while (used.has(`x_${k}`) || used.has(`y_${k}`)) k++;
-    const t = newTable([newColumn(`x_{${k}}`, []), newColumn(`y_{${k}}`, [])]);
-    const i = this.selectedId ? this.doc.items.findIndex((x) => x.id === this.selectedId) : this.doc.items.length - 1;
-    this.insertItem(t, i + 1);
+    this.insertItem(newTable([newColumn(`x_{${k}}`, []), newColumn(`y_{${k}}`, [])]), this.afterSelection());
   }
 
   /** Names already taken by definitions, table columns and regression parameters (x_1 style) */
@@ -567,8 +571,12 @@ export class App implements AppApi {
   }
 
   addNote() {
-    const i = this.selectedId ? this.doc.items.findIndex((x) => x.id === this.selectedId) : this.doc.items.length - 1;
-    this.insertItem(newNote(''), i + 1);
+    this.insertItem(newNote(''), this.afterSelection());
+  }
+
+  /** Where a new item goes: right after the selected one, else at the end */
+  private afterSelection(): number {
+    return (this.selectedId ? this.doc.items.findIndex((x) => x.id === this.selectedId) : this.doc.items.length - 1) + 1;
   }
 
   // ---------- points ----------
@@ -579,14 +587,12 @@ export class App implements AppApi {
       return numToLatex(v === 0 ? 0 : v, 10); // also turns -0 into 0
     };
     const latex = `\\left(${clean(poi.x)},${clean(poi.y)}\\right)`;
-    const pretty = `(${clean(poi.x).replace(/\\cdot10\^\{(-?\d+)\}/, '×10^$1')}, ${clean(poi.y).replace(/\\cdot10\^\{(-?\d+)\}/, '×10^$1')})`;
+    const plain = (v: number) => clean(v).replace(/\\cdot10\^\{(-?\d+)\}/, '×10^$1');
+    const pretty = `(${plain(poi.x)}, ${plain(poi.y)})`;
     // already plotted as a point (within a pixel)? don't add it twice
     const fr = this.view.frame();
-    const px = (x: number) => ((x - fr.xmin) / (fr.xmax - fr.xmin)) * fr.W;
-    const py = (y: number) => ((y - fr.ymin) / (fr.ymax - fr.ymin)) * fr.H;
-    const existing = this.engine.graphs.find(
-      (g) => g.kind === 'points' && g.get().some((p) => Math.abs(px(p[0]) - px(poi.x)) < 1 && Math.abs(py(p[1]) - py(poi.y)) < 1),
-    );
+    const near = (p: Pt) => Math.abs(toSX(fr, p[0]) - toSX(fr, poi.x)) < 1 && Math.abs(toSY(fr, p[1]) - toSY(fr, poi.y)) < 1;
+    const existing = this.engine.graphs.find((g) => g.kind === 'points' && g.get().some(near));
     if (existing) {
       this.list.scrollTo(existing.itemId);
       toast(`${pretty} is already in the list`);
@@ -616,9 +622,7 @@ export class App implements AppApi {
       if (c?.kind !== 'var' || !c.name) return;
       const sid = this.engine.sliderNames.get(c.name);
       if (sid) {
-        const sit = this.find(sid) as ExprItem;
-        const eq = sit.latex.indexOf('=');
-        sit.latex = `${sit.latex.slice(0, eq)}=${numToLatex(v, 8)}`;
+        this.writeValue(this.find(sid) as ExprItem, c.name, v);
         this.engine.setValue(c.name, v);
       }
     };
@@ -705,8 +709,7 @@ export class App implements AppApi {
       st.shown = v;
       this.animState.set(it.id, st);
       if (v !== cur) {
-        const eq = it.latex.indexOf('=');
-        it.latex = `${it.latex.slice(0, eq)}=${numToLatex(v, 8)}`;
+        this.writeValue(it, o.slider.name, v);
         this.engine.setValue(o.slider.name, v);
       }
       if (!cfg.playing) this.list.updateRow(it.id);
@@ -715,19 +718,11 @@ export class App implements AppApi {
       this.view.invalidate();
       this.list.updateOutputs();
       for (const it of this.doc.items) {
-        if (it.type === 'expr' && it.slider?.playing) this.syncField(it.id, it.latex);
+        if (it.type === 'expr' && it.slider?.playing) this.list.syncField(it.id, it.latex);
       }
       this.scheduleSave();
     }
     if (this.doc.items.some((i) => i.type === 'expr' && i.slider?.playing)) this.animRaf = requestAnimationFrame((tt) => this.animate(tt));
-  }
-
-  /** Show a programmatic value change in an expression field, unless the user is typing in it */
-  private syncField(id: string, latex: string) {
-    const row = this.list.rows.get(id) as any;
-    if (!row?.mf || row.mf.value === latex) return;
-    if (document.activeElement === row.mf && performance.now() - row.lastInput < 2000) return;
-    row.mf.setValue(latex, { silenceNotifications: true });
   }
 
   // ---------- history ----------
@@ -805,7 +800,7 @@ export class App implements AppApi {
       title: d.title ?? 'Untitled Graph',
       items: Array.isArray(d.items) ? d.items : base.items,
       settings: { ...base.settings, ...(d.settings ?? {}) },
-      viewport: d.viewport ?? base.viewport,
+      viewport: sanitizeViewport(d.viewport),
       squareView: d.squareView,
     };
     for (const it of doc.items) {
@@ -818,13 +813,15 @@ export class App implements AppApi {
 
   scheduleSave() {
     clearTimeout(this.saveTimer);
-    this.saveTimer = window.setTimeout(() => {
-      try {
-        localStorage.setItem(AUTOSAVE_KEY, JSON.stringify({ ...this.doc, squareView: this.view.isSquare(), filePath: this.filePath }));
-      } catch {
-        /* quota */
-      }
-    }, 400);
+    this.saveTimer = window.setTimeout(() => this.writeAutosave(), 400);
+  }
+
+  private writeAutosave() {
+    try {
+      localStorage.setItem(AUTOSAVE_KEY, JSON.stringify({ ...this.doc, viewport: this.view.vp, squareView: this.view.isSquare(), filePath: this.filePath }));
+    } catch {
+      /* quota */
+    }
   }
 
   private serialize(): string {
@@ -851,7 +848,7 @@ export class App implements AppApi {
 
   newGraph() {
     this.loadDoc(emptyDoc(), null);
-    this.view.setViewport(this.view.defaultViewport());
+    this.home(); // also stores the view, so autosave restores this one
     this.list.focusItem(this.doc.items[0].id);
   }
 
@@ -875,7 +872,7 @@ export class App implements AppApi {
     try {
       const d = JSON.parse(text);
       if (!Array.isArray(d.items)) throw new Error('bad');
-      if (path && (!d.title || d.title === 'Untitled Graph')) d.title = path.split(/[\\/]/).pop()!.replace(/\.(plotline|json)$/i, '');
+      if (path && (!d.title || d.title === 'Untitled Graph')) d.title = baseName(path).replace(/\.(plotline|json)$/i, '');
       this.loadDoc(d, path);
       toast('Graph opened');
     } catch {
@@ -894,7 +891,7 @@ export class App implements AppApi {
       toast('Saved');
     } else {
       const blob = new Blob([content], { type: 'application/json' });
-      const a = h('a', { href: URL.createObjectURL(blob), download: `${(this.doc.title || 'graph').replace(/[^\w\- ]+/g, '')}.plotline` });
+      const a = h('a', { href: URL.createObjectURL(blob), download: `${this.fileStem()}.plotline` });
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       this.savedSnap = this.snapshot();
@@ -908,9 +905,14 @@ export class App implements AppApi {
       const p = await this.native.savePng(url);
       if (p) toast('Image exported');
     } else {
-      const a = h('a', { href: url, download: `${(this.doc.title || 'graph').replace(/[^\w\- ]+/g, '')}.png` });
+      const a = h('a', { href: url, download: `${this.fileStem()}.png` });
       a.click();
     }
+  }
+
+  /** The graph's title as a safe file name (browser downloads) */
+  private fileStem(): string {
+    return (this.doc.title || 'graph').replace(/[^\w\- ]+/g, '');
   }
 
   private updateTitle() {
@@ -1112,12 +1114,10 @@ export class App implements AppApi {
     });
     this.native?.onMenu((cmd) => this.command(cmd));
     this.native?.onOpenFile?.((f) => {
-      if (f.error || f.content === undefined) toast(`Couldn't open ${f.path.split('/').pop()}`);
+      if (f.error || f.content === undefined) toast(`Couldn't open ${baseName(f.path)}`);
       else this.openContent(f.content, f.path);
     });
-    window.addEventListener('beforeunload', () => {
-      localStorage.setItem(AUTOSAVE_KEY, JSON.stringify({ ...this.doc, viewport: this.view.vp, squareView: this.view.isSquare(), filePath: this.filePath }));
-    });
+    window.addEventListener('beforeunload', () => this.writeAutosave());
     this.updateUndoButtons();
     // virtual keyboard state
     window.mathVirtualKeyboard?.addEventListener('geometrychange', () => {

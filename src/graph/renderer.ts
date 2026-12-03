@@ -1,8 +1,9 @@
 // Graph canvas: drawing + interaction
 import type { DragSpec, Graph, Pt } from '../engine';
 import { formatNumber, sup } from '../math/format';
+import { gcd } from '../math/runtime';
 import type { Settings, Style, Viewport } from '../types';
-import { fillExplicitIneq, fillRegion, Frame, fromSX, fromSY, marchImplicit, Polyline, sampleExplicit, sampleParam, toSX, toSY } from './plot';
+import { fillExplicitIneq, fillRegion, Frame, fromSX, fromSY, GridMemo, gridTicks, marchImplicit, Polyline, sampleExplicit, sampleParam, toSX, toSY } from './plot';
 
 interface Theme {
   bg: string;
@@ -154,10 +155,6 @@ function piStep(rawUnits: number): [number, number] {
   return niceStep(rawUnits);
 }
 
-function gcd(a: number, b: number): number {
-  return b ? gcd(b, a % b) : a;
-}
-
 function piLabel(k: number, step: number): string {
   // value = k*step*π
   if (k === 0) return '0';
@@ -167,7 +164,7 @@ function piLabel(k: number, step: number): string {
   }
   const den = Math.round(1 / step);
   let num = k;
-  const g = gcd(Math.abs(num), den);
+  const g = gcd(num, den);
   num /= g;
   const d = den / g;
   const sign = num < 0 ? '−' : '';
@@ -191,6 +188,8 @@ export class GraphView {
   selected: string | null = null;
   cb: GraphCallbacks;
   private dirty = true;
+  /** points of interest need recomputing (selection changed; curves are unchanged) */
+  private poisDirty = false;
   private overlayDirty = true;
   private raf = 0;
   private curves: DrawnCurve[] = [];
@@ -210,14 +209,18 @@ export class GraphView {
   /** coarse implicit grids while the user is panning/zooming */
   private fastUntil = 0;
   private settleTimer = 0;
+  /** implicit-curve grid cell (px) of the current render: 6 while interacting with slow graphs, else 4 */
+  private cell = 4;
+  /** implicit grids evaluated so far in the current render */
+  private grids: GridMemo | undefined;
 
   private interacting() {
     this.fastUntil = performance.now() + 150;
     clearTimeout(this.settleTimer);
-    this.settleTimer = window.setTimeout(() => this.invalidate(), 170);
-  }
-  private cellSize() {
-    return performance.now() < this.fastUntil && this.lastRenderMs > 6 ? 6 : 4;
+    // redraw at full quality once the user stops, if the last frame was drawn coarse
+    this.settleTimer = window.setTimeout(() => {
+      if (this.cell !== 4) this.invalidate();
+    }, 170);
   }
 
   constructor(el: HTMLElement, cb: GraphCallbacks) {
@@ -306,6 +309,11 @@ export class GraphView {
     this.overlayDirty = true;
     this.schedule();
   }
+  /** the selection changed: find its points of interest again without redrawing the curves */
+  private invalidatePois() {
+    this.poisDirty = true;
+    this.invalidateOverlay();
+  }
   private schedule() {
     if (!this.raf) this.raf = requestAnimationFrame(() => this.tick());
   }
@@ -316,7 +324,8 @@ export class GraphView {
       this.render();
       this.lastRenderMs = performance.now() - t0;
       this.dirty = false;
-    }
+    } else if (this.poisDirty) this.computePOIs(this.frame());
+    this.poisDirty = false;
     if (this.overlayDirty) {
       this.renderOverlay();
       this.overlayDirty = false;
@@ -336,6 +345,16 @@ export class GraphView {
     ctx.fillStyle = th.bg;
     ctx.fillRect(0, 0, W, H);
     const fr = this.frame();
+    this.cell = performance.now() < this.fastUntil && this.lastRenderMs > 6 ? 6 : 4;
+    this.grids = new Map();
+    try {
+      this.drawAll(fr);
+    } finally {
+      this.grids = undefined;
+    }
+  }
+
+  private drawAll(fr: Frame) {
     if (this.settings.grid) this.drawGrid(fr, false);
     this.curves = [];
     this.pointsDrawn = [];
@@ -396,14 +415,14 @@ export class GraphView {
       if (this.settings.minorGrid) {
         ctx.beginPath();
         const sx = mx / dx;
-        for (let k = Math.ceil(fr.xmin / sx); k * sx <= fr.xmax; k++) {
+        for (const k of gridTicks(fr.xmin, fr.xmax, sx)) {
           if (k % dx === 0) continue;
           const px = Math.round(toSX(fr, k * sx)) + 0.5;
           ctx.moveTo(px, 0);
           ctx.lineTo(px, fr.H);
         }
         const sy = my / dy;
-        for (let k = Math.ceil(fr.ymin / sy); k * sy <= fr.ymax; k++) {
+        for (const k of gridTicks(fr.ymin, fr.ymax, sy)) {
           if (k % dy === 0) continue;
           const py = Math.round(toSY(fr, k * sy)) + 0.5;
           ctx.moveTo(0, py);
@@ -414,12 +433,12 @@ export class GraphView {
         ctx.stroke();
       }
       ctx.beginPath();
-      for (let k = Math.ceil(fr.xmin / mx); k * mx <= fr.xmax; k++) {
+      for (const k of gridTicks(fr.xmin, fr.xmax, mx)) {
         const px = Math.round(toSX(fr, k * mx)) + 0.5;
         ctx.moveTo(px, 0);
         ctx.lineTo(px, fr.H);
       }
-      for (let k = Math.ceil(fr.ymin / my); k * my <= fr.ymax; k++) {
+      for (const k of gridTicks(fr.ymin, fr.ymax, my)) {
         const py = Math.round(toSY(fr, k * my)) + 0.5;
         ctx.moveTo(0, py);
         ctx.lineTo(fr.W, py);
@@ -466,7 +485,7 @@ export class GraphView {
       ly = fr.H - pad;
       xBase = 'bottom';
     }
-    for (let k = Math.ceil(fr.xmin / mx); k * mx <= fr.xmax; k++) {
+    for (const k of gridTicks(fr.xmin, fr.xmax, mx)) {
       if (k === 0) continue;
       const px = toSX(fr, k * mx);
       const text = pi ? piLabel(k, mx / Math.PI) : fmt(k * mx, mx);
@@ -482,7 +501,7 @@ export class GraphView {
       lx = fr.W - pad;
       yAlign = 'right';
     }
-    for (let k = Math.ceil(fr.ymin / my); k * my <= fr.ymax; k++) {
+    for (const k of gridTicks(fr.ymin, fr.ymax, my)) {
       if (k === 0) continue;
       const py = toSY(fr, k * my);
       label(fmt(k * my, my), lx, py, yAlign, 'middle');
@@ -581,7 +600,7 @@ export class GraphView {
         const subs = g.list ? this.listCount(g.fn, [0, 0]) : 1;
         for (let i = 0; i < subs; i++) {
           const f = g.list ? (x: number, y: number) => g.fn(x, y)[i] : g.fn;
-          const lines = marchImplicit(f, fr, this.cellSize());
+          const lines = marchImplicit(f, fr, this.cell, this.grids);
           this.curves.push({ graph: g, sub: i, lines });
           this.setStroke(s);
           this.strokeLines(lines);
@@ -591,7 +610,7 @@ export class GraphView {
       }
       case 'region': {
         g.bounds.forEach((b, i) => {
-          const lines = marchImplicit(b.fn, fr, this.cellSize());
+          const lines = marchImplicit(b.fn, fr, this.cell, this.grids);
           this.curves.push({ graph: g, sub: i, lines });
           this.setStroke(s, b.strict);
           this.strokeLines(lines);
@@ -627,9 +646,7 @@ export class GraphView {
         const pts = g.get();
         if (pts.length < 2) break;
         this.setStroke(s);
-        ctx.beginPath();
-        pts.forEach((p, i) => (i ? ctx.lineTo(toSX(fr, p[0]), toSY(fr, p[1])) : ctx.moveTo(toSX(fr, p[0]), toSY(fr, p[1]))));
-        ctx.closePath();
+        this.polygonPath(pts, fr);
         ctx.stroke();
         done();
         break;
@@ -660,16 +677,19 @@ export class GraphView {
     const s = g.style;
     ctx.fillStyle = this.colorOf(s);
     ctx.globalAlpha = s.fillOpacity;
-    if (g.kind === 'region') fillRegion(ctx, g.margin, fr, this.cellSize());
+    if (g.kind === 'region') fillRegion(ctx, g.margin, fr, this.cell, this.grids);
     else if (g.kind === 'ineq') fillExplicitIneq(ctx, g.bounds, fr, g.axis, 2);
-    else if (g.kind === 'polygon') {
-      const pts = g.get();
-      ctx.beginPath();
-      pts.forEach((p, i) => (i ? ctx.lineTo(toSX(fr, p[0]), toSY(fr, p[1])) : ctx.moveTo(toSX(fr, p[0]), toSY(fr, p[1]))));
-      ctx.closePath();
-    }
+    else if (g.kind === 'polygon') this.polygonPath(g.get(), fr);
     ctx.fill();
     ctx.globalAlpha = 1;
+  }
+
+  /** Closed path through the points (world coordinates) */
+  private polygonPath(pts: Pt[], fr: Frame) {
+    const { ctx } = this;
+    ctx.beginPath();
+    pts.forEach((p, i) => (i ? ctx.lineTo(toSX(fr, p[0]), toSY(fr, p[1])) : ctx.moveTo(toSX(fr, p[0]), toSY(fr, p[1]))));
+    ctx.closePath();
   }
 
   private drawPoints(g: Extract<Graph, { kind: 'points' }>, fr: Frame) {
@@ -1018,8 +1038,7 @@ export class GraphView {
     for (const p of this.pinned) labelAt(p.x, p.y, th.poi, p.kind);
     if (this.hoverPoi) labelAt(this.hoverPoi.x, this.hoverPoi.y, th.poi, this.hoverPoi.kind);
     if (this.trace) labelAt(this.trace.wx, this.trace.wy, this.colorOf(this.trace.graph.style));
-    if (this.hoverPt && this.mode !== 'drag') labelAt(this.hoverPt.x, this.hoverPt.y, this.colorOf(this.hoverPt.graph.style));
-    if (this.mode === 'drag' && this.hoverPt) labelAt(this.hoverPt.x, this.hoverPt.y, this.colorOf(this.hoverPt.graph.style));
+    if (this.hoverPt) labelAt(this.hoverPt.x, this.hoverPt.y, this.colorOf(this.hoverPt.graph.style));
   }
 
   // ---------- hit testing ----------
@@ -1067,15 +1086,12 @@ export class GraphView {
   }
 
   /** Trace point on y = f(x) (or x = f(y)) under the pointer, with a clean independent coordinate */
-  private traceExplicit(g: Graph, sub: number, sx: number, sy: number): TraceTarget {
+  private traceExplicit(g: Extract<Graph, { kind: 'explicit' }>, sub: number, sx: number, sy: number): TraceTarget {
     const fr = this.frame();
     const ux = (fr.xmax - fr.xmin) / fr.W;
     const uy = (fr.ymax - fr.ymin) / fr.H;
-    const f = (u: number): number => {
-      const r = (g as Extract<Graph, { kind: 'explicit' }>).fn(u);
-      return (g as Extract<Graph, { kind: 'explicit' }>).list ? r[sub] : r;
-    };
-    if (g.kind === 'explicit' && g.axis === 'x') {
+    const f = (u: number): number => (g.list ? g.fn(u)[sub] : g.fn(u));
+    if (g.axis === 'x') {
       const wy = niceAt(fromSY(fr, sy), uy);
       const wx = cleanValue(f(wy), wy, fr.xmax - fr.xmin);
       return { graph: g, sub, sx: toSX(fr, wx), sy: toSY(fr, wy), wx, wy };
@@ -1144,14 +1160,19 @@ export class GraphView {
 
   zoomAt(sx: number, sy: number, factor: number) {
     const fr = this.frame();
-    const wx = fromSX(fr, sx);
-    const wy = fromSY(fr, sy);
-    const { xmin, xmax, ymin, ymax } = this.vp;
-    const nw = (xmax - xmin) * factor;
-    const nh = (ymax - ymin) * factor;
-    if (nw < 1e-12 || nw > 1e14) return;
-    const nx = wx - (sx / fr.W) * nw;
-    const ny = wy - ((fr.H - sy) / fr.H) * nh;
+    this.zoomFrom(this.vp, fromSX(fr, sx), fromSY(fr, sy), sx, sy, factor);
+  }
+
+  /**
+   * Scale `base` by `factor` so the world point (wx, wy) ends up under the screen point (sx, sy).
+   * Wheel, buttons and pinch share this, and with it the zoom limits.
+   */
+  private zoomFrom(base: Viewport, wx: number, wy: number, sx: number, sy: number, factor: number) {
+    const nw = (base.xmax - base.xmin) * factor;
+    const nh = (base.ymax - base.ymin) * factor;
+    if (!(nw >= 1e-12 && nw <= 1e14)) return;
+    const nx = wx - (sx / this.W) * nw;
+    const ny = wy - ((this.H - sy) / this.H) * nh;
     this.vp = { xmin: nx, xmax: nx + nw, ymin: ny, ymax: ny + nh };
     this.interacting();
     this.invalidate();
@@ -1180,6 +1201,13 @@ export class GraphView {
       this.downAt = { x: p.x, y: p.y, t: performance.now() };
       if (this.pointers.size === 2) {
         const [a, b] = [...this.pointers.values()];
+        // a second finger ends any one-finger trace
+        this.trace = null;
+        this.invalidateOverlay();
+        if (this.settings.lockViewport) {
+          this.mode = 'none';
+          return;
+        }
         this.mode = 'pinch';
         this.pinchStart = { d: Math.hypot(a.x - b.x, a.y - b.y), vp: { ...this.vp }, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
         return;
@@ -1215,7 +1243,7 @@ export class GraphView {
           this.selected = id;
           this.pinned = [];
           this.cb.onSelect(id);
-          this.invalidate();
+          this.invalidatePois();
         }
         this.invalidateOverlay();
         return;
@@ -1232,21 +1260,9 @@ export class GraphView {
         const [a, b] = [...this.pointers.values()];
         const d = Math.hypot(a.x - b.x, a.y - b.y);
         const s = this.pinchStart;
-        const factor = s.d / Math.max(d, 1);
-        const cx = (a.x + b.x) / 2;
-        const cy = (a.y + b.y) / 2;
-        const W = s.vp.xmax - s.vp.xmin;
-        const H = s.vp.ymax - s.vp.ymin;
-        const wx = s.vp.xmin + (s.cx / this.W) * W;
-        const wy = s.vp.ymin + ((this.H - s.cy) / this.H) * H;
-        const nw = W * factor,
-          nh = H * factor;
-        const nx = wx - (cx / this.W) * nw;
-        const ny = wy - ((this.H - cy) / this.H) * nh;
-        this.vp = { xmin: nx, xmax: nx + nw, ymin: ny, ymax: ny + nh };
-        this.interacting();
-        this.invalidate();
-        this.cb.onViewportChange(this.vp);
+        // the world point under the fingers' starting midpoint follows their current midpoint
+        const fr0 = { ...s.vp, W: this.W, H: this.H };
+        this.zoomFrom(s.vp, fromSX(fr0, s.cx), fromSY(fr0, s.cy), (a.x + b.x) / 2, (a.y + b.y) / 2, s.d / Math.max(d, 1));
         return;
       }
       if (this.mode === 'pan' && prev) {
@@ -1325,7 +1341,7 @@ export class GraphView {
           this.selected = null;
           this.pinned = [];
           this.cb.onSelect(null);
-          this.invalidate();
+          this.invalidatePois();
         }
       }
       if (this.mode === 'trace') {
@@ -1362,7 +1378,7 @@ export class GraphView {
     if (this.selected === id) return;
     this.selected = id;
     this.pinned = [];
-    this.invalidate();
+    this.invalidatePois();
   }
 
   /** Render a high-res PNG data URL */

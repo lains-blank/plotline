@@ -260,11 +260,7 @@ export class Engine {
       try {
         d.run();
       } catch (e) {
-        const o = this.out(d.itemId);
-        if (!o.error) {
-          o.error = (e as Error).message;
-          if (e instanceof MathError && e.missing) o.missing = e.missing.filter((m) => !RESERVED.has(m) && m !== 't');
-        }
+        if (!this.out(d.itemId).error) this.reportError(d.itemId, e);
         for (const n of d.names) {
           if (!this.env.funcs.has(n)) {
             this.env.globals.set(n, 'n');
@@ -290,14 +286,19 @@ export class Engine {
       try {
         this.graphItem(item, stmt);
       } catch (e) {
-        const o = this.out(item.id);
-        o.error = (e as Error).message;
-        if (e instanceof MathError && e.missing) o.missing = e.missing.filter((m) => !RESERVED.has(m) && m !== 't');
+        this.reportError(item.id, e);
       }
     }
     // order graphs by item order
     const order = new Map(items.map((it, i) => [it.id, i]));
     this.graphs.sort((a, b) => (order.get(a.itemId) ?? 0) - (order.get(b.itemId) ?? 0));
+  }
+
+  /** Show an error on an item, with the undefined names it needs (for the "add slider" buttons) */
+  private reportError(itemId: string, e: unknown) {
+    const o = this.out(itemId);
+    o.error = (e as Error).message;
+    if (e instanceof MathError && e.missing) o.missing = e.missing.filter((m) => !RESERVED.has(m) && m !== 't');
   }
 
   /** Re-evaluate values after slider changes (compiled code is reused) */
@@ -360,9 +361,8 @@ export class Engine {
       run: () => {
         const o = this.out(item.id);
         o.defines = name;
-        const free = allNames(rhs);
         for (const r of ['x', 'y']) {
-          if (free.has(r))
+          if (deps.has(r))
             throw new MathError(`Definitions can't use ${r}. Try a function like ${displayName(name)}(${r}) = …`);
         }
         const c = this.compile(rhs);
@@ -460,8 +460,7 @@ export class Engine {
         return out;
       };
       // fingerprint of the data: the residuals at the previous parameters
-      const sigAt = (p: number[]) => {
-        const r = f(p);
+      const sigOf = (r: number[]) => {
         let a = 0,
           b = 0;
         for (let i = 0; i < r.length; i++) {
@@ -472,16 +471,24 @@ export class Engine {
       };
       const ssrOf = (p: number[]) => f(p).reduce((acc, v) => acc + v * v, 0);
       const prev = this.regCache.get(key);
+      const prevOk = !!prev && prev.p.length === params.length;
       let best: { p: number[]; ssr: number } | null = null;
-      if (prev && prev.p.length === params.length && sigAt(prev.p) === prev.sig) {
-        best = { p: prev.p, ssr: prev.ssr }; // nothing changed since the last fit
-      } else {
+      /** residuals at best.p, when already computed */
+      let rBest: number[] | null = null;
+      if (prevOk) {
+        const r = f(prev!.p);
+        if (sigOf(r) === prev!.sig) {
+          best = { p: prev!.p, ssr: prev!.ssr }; // nothing changed since the last fit
+          rBest = r;
+        }
+      }
+      if (!best) {
         // models linear in their parameters (lines, polynomials, logs) are solved exactly
         const exact = R.solveIfAffine(f, params.length);
         if (exact) best = { p: exact, ssr: ssrOf(exact) };
-        else if (prev && prev.p.length === params.length) {
+        else if (prevOk) {
           // data changed: refine the previous fit, and also try the data-based guess
-          best = R.levenbergMarquardt(f, prev.p);
+          best = R.levenbergMarquardt(f, prev!.p);
           if (guess) {
             const g = R.levenbergMarquardt(f, guess);
             if (!(best.ssr <= g.ssr)) best = g;
@@ -503,17 +510,18 @@ export class Engine {
           }
         }
       }
-      if (!best || !Number.isFinite(best.ssr) || f(best.p).length === 0) {
+      if (best && !rBest) rBest = f(best.p);
+      if (!best || !rBest || !Number.isFinite(best.ssr) || rBest.length === 0) {
         params.forEach((p) => (this.V[p] = NaN));
         o.regression = { params: params.map((p) => ({ name: p, value: NaN })), r2: null, n: 0 };
         o.error = model ? `Couldn't fit a ${model.label.toLowerCase()} model to this data` : "Couldn't fit this model to the data";
         return;
       }
       if (o.error?.startsWith("Couldn't fit")) o.error = undefined;
-      this.regCache.set(key, { p: best.p, sig: sigAt(best.p), ssr: best.ssr });
+      this.cacheFit(key, { p: best.p, sig: sigOf(rBest), ssr: best.ssr });
       params.forEach((p, i) => (this.V[p] = best!.p[i]));
       let r2: number | null = null;
-      const n = f(best.p).length;
+      const n = rBest.length;
       if (lhsVals) {
         const ys = lhsVals.filter((_, i) => mask[i]);
         const m = R.mean(ys);
@@ -540,6 +548,13 @@ export class Engine {
         }
       }
     }
+  }
+
+  /** Remember a fit, keeping only the most recently used ones (each edit of a regression is a new key) */
+  private cacheFit(key: string, fit: { p: number[]; sig: string; ssr: number }) {
+    this.regCache.delete(key);
+    this.regCache.set(key, fit);
+    if (this.regCache.size > 100) this.regCache.delete(this.regCache.keys().next().value!);
   }
 
   // ---------- tables ----------

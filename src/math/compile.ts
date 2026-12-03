@@ -1,5 +1,5 @@
 // AST → JavaScript compiler with static types and list broadcasting
-import { MathError, Node, num } from './ast';
+import { MathError, Node } from './ast';
 import { diff, mapChildren, subst } from './deriv';
 import { FUNCTION_SET, displayName as pretty } from './names';
 import * as R from './runtime';
@@ -33,9 +33,6 @@ export const RESERVED = new Set(['x', 'y', 'r', 'theta']);
 
 const DEG = Math.PI / 180;
 
-let uidCounter = 0;
-const uid = () => (uidCounter = (uidCounter + 1) % 1e9);
-
 const SIMPLE_CODE = /^[A-Za-z_$][\w$]*$|^-?\d+(\.\d+)?(e[-+]?\d+)?$|^\(-?\d+(\.\d+)?(e[-+]?\d+)?\)$|^Math\.[A-Z0-9]+$|^V\["[^"]+"\]$/;
 
 export class Compiler {
@@ -47,9 +44,15 @@ export class Compiler {
   inProgress = new Set<string>();
   missing = new Set<string>();
   depth = 0;
+  /** counter for generated JS names; per compiler, so the same input always gives the same source */
+  private seq = 0;
 
   constructor(env: Env) {
     this.env = env;
+  }
+
+  private uid() {
+    return ++this.seq;
   }
 
   /** Bind complex sub-expressions to names so they are evaluated once */
@@ -60,7 +63,7 @@ export class Compiler {
     codes.forEach((c) => {
       if (SIMPLE_CODE.test(c)) names.push(c);
       else {
-        const n = `b${uid()}`;
+        const n = `b${this.uid()}`;
         names.push(n);
         params.push(n);
         vals.push(c);
@@ -74,7 +77,7 @@ export class Compiler {
   lift(args: Code[], f: (codes: string[], types: Ty[]) => Code): Code {
     const types = args.map((a) => (isList(a.t) ? ELEM[a.t] : a.t));
     if (!args.some((a) => isList(a.t))) return f(args.map((a) => a.c), types);
-    const u = uid();
+    const u = this.uid();
     const params: string[] = [];
     const lens: string[] = [];
     const elemDecl: string[] = [];
@@ -174,7 +177,7 @@ export class Compiler {
         return { c: `R.range(${a.c},${b.c})`, t: 'L' };
       }
       case 'comp': {
-        const u = uid();
+        const u = this.uid();
         const lists = n.vars.map((v) => this.compile(v.list));
         lists.forEach((l) => {
           if (!isList(l.t)) throw new MathError('List comprehension needs lists');
@@ -244,7 +247,7 @@ export class Compiler {
         const to = this.compile(n.to);
         this.requireNum(from, 'Lower bound');
         this.requireNum(to, 'Upper bound');
-        const v = `s${uid()}`;
+        const v = `s${this.uid()}`;
         const saved = new Map(this.locals);
         this.locals.set(n.v, { c: v, t: 'n' });
         let body: Code;
@@ -261,7 +264,7 @@ export class Compiler {
         const to = this.compile(n.to);
         return this.lift([from, to], ([a, b], ts) => {
           if (ts.some((t) => t !== 'n')) throw new MathError('Integral bounds must be numbers');
-          const v = `q${uid()}`;
+          const v = `q${this.uid()}`;
           const saved = new Map(this.locals);
           this.locals.set(n.v, { c: v, t: 'n' });
           let body: Code;
@@ -281,7 +284,7 @@ export class Compiler {
       }
       case 'nderiv': {
         const at = this.compile(n.at);
-        const v = `d${uid()}`;
+        const v = `d${this.uid()}`;
         const saved = new Map(this.locals);
         this.locals.set(n.v, { c: v, t: 'n' });
         let body: Code;
@@ -445,11 +448,11 @@ export class Compiler {
     let spec = this.specialized.get(key);
     if (!spec) {
       if (this.inProgress.has(n.name)) throw new MathError(`${n.name} can't call itself`);
-      const fname = `F${uid()}`;
+      const fname = `F${this.uid()}`;
       const saved = this.locals;
       this.locals = new Map();
       const params = f.params.map((p, i) => {
-        const js = `p${uid()}`;
+        const js = `p${this.uid()}`;
         this.locals.set(p, { c: js, t: args[i].t });
         return js;
       });
@@ -637,10 +640,8 @@ export class Compiler {
         return nary(2, 2, ([a, b]) => `R.mod(${a},${b})`);
       case 'gcd':
       case 'lcm': {
-        if (argc === 1 && args[0].t === 'L') return { c: `${args[0].c}.reduce((a,b)=>R.${name}(a,b))`, t: 'n' };
         if (argc === 2) return nary(2, 2, ([a, b]) => `R.${name}(${a},${b})`);
-        const L = asList();
-        return { c: `${L.c}.reduce((a,b)=>R.${name}(a,b))`, t: 'n' };
+        return { c: `R.${name}List(${asList().c})`, t: 'n' };
       }
       case 'nCr':
         return nary(2, 2, ([a, b]) => `R.nCr(${a},${b})`);
@@ -692,7 +693,7 @@ export class Compiler {
       case 'quartile':
       case 'quantile': {
         need(2);
-        if (!isList(args[0].t) || args[0].t !== 'L') throw new MathError(`${name} needs a list`);
+        if (args[0].t !== 'L') throw new MathError(`${name} needs a list`);
         const fn = name === 'quartile' ? 'quartile' : 'quantile';
         return this.lift([args[1]], ([q]) => ({ c: `R.${fn}(${args[0].c},${q})`, t: 'n' }));
       }
@@ -771,14 +772,24 @@ export function compileNode(node: Node, env: Env, params: string[], locals: Loca
     throw new MathError(`${names.map(pretty).join(', ')} ${names.length === 1 ? 'is' : 'are'} not defined`, names);
   }
   const src = `"use strict";${c.hoisted.join('')}return (${params.join(',')})=>${out.c};`;
-  let fn: (...a: number[]) => any;
-  try {
-    fn = new Function('V', 'R', src)(V, R);
-  } catch (e) {
-    console.error(src);
-    throw new MathError('Internal compile error');
+  let factory = FACTORIES.get(src);
+  if (!factory) {
+    try {
+      factory = new Function('V', 'R', src) as Factory;
+    } catch (e) {
+      console.error(src);
+      throw new MathError('Internal compile error');
+    }
+    if (FACTORIES.size >= 2000) FACTORIES.clear();
+    FACTORIES.set(src, factory);
   }
-  return { fn, type: out.t, src };
+  return { fn: factory(V, R), type: out.t, src };
 }
 
-export { num };
+type Factory = (V: Record<string, unknown>, R: unknown) => (...a: number[]) => any;
+/**
+ * Compiled code by source. Every keystroke rebuilds every expression; reusing the same function
+ * for an unchanged one skips `new Function` and keeps the JIT's optimized code for plotting.
+ */
+const FACTORIES = new Map<string, Factory>();
+
