@@ -191,6 +191,8 @@ export class GraphView {
   selected: string | null = null;
   cb: GraphCallbacks;
   private dirty = true;
+  /** points of interest need recomputing (selection changed; curves are unchanged) */
+  private poisDirty = false;
   private overlayDirty = true;
   private raf = 0;
   private curves: DrawnCurve[] = [];
@@ -210,14 +212,16 @@ export class GraphView {
   /** coarse implicit grids while the user is panning/zooming */
   private fastUntil = 0;
   private settleTimer = 0;
+  /** implicit-curve grid cell (px) of the current render: 6 while interacting with slow graphs, else 4 */
+  private cell = 4;
 
   private interacting() {
     this.fastUntil = performance.now() + 150;
     clearTimeout(this.settleTimer);
-    this.settleTimer = window.setTimeout(() => this.invalidate(), 170);
-  }
-  private cellSize() {
-    return performance.now() < this.fastUntil && this.lastRenderMs > 6 ? 6 : 4;
+    // redraw at full quality once the user stops, if the last frame was drawn coarse
+    this.settleTimer = window.setTimeout(() => {
+      if (this.cell !== 4) this.invalidate();
+    }, 170);
   }
 
   constructor(el: HTMLElement, cb: GraphCallbacks) {
@@ -306,6 +310,11 @@ export class GraphView {
     this.overlayDirty = true;
     this.schedule();
   }
+  /** the selection changed: find its points of interest again without redrawing the curves */
+  private invalidatePois() {
+    this.poisDirty = true;
+    this.invalidateOverlay();
+  }
   private schedule() {
     if (!this.raf) this.raf = requestAnimationFrame(() => this.tick());
   }
@@ -316,7 +325,8 @@ export class GraphView {
       this.render();
       this.lastRenderMs = performance.now() - t0;
       this.dirty = false;
-    }
+    } else if (this.poisDirty) this.computePOIs(this.frame());
+    this.poisDirty = false;
     if (this.overlayDirty) {
       this.renderOverlay();
       this.overlayDirty = false;
@@ -336,6 +346,7 @@ export class GraphView {
     ctx.fillStyle = th.bg;
     ctx.fillRect(0, 0, W, H);
     const fr = this.frame();
+    this.cell = performance.now() < this.fastUntil && this.lastRenderMs > 6 ? 6 : 4;
     if (this.settings.grid) this.drawGrid(fr, false);
     this.curves = [];
     this.pointsDrawn = [];
@@ -581,7 +592,7 @@ export class GraphView {
         const subs = g.list ? this.listCount(g.fn, [0, 0]) : 1;
         for (let i = 0; i < subs; i++) {
           const f = g.list ? (x: number, y: number) => g.fn(x, y)[i] : g.fn;
-          const lines = marchImplicit(f, fr, this.cellSize());
+          const lines = marchImplicit(f, fr, this.cell);
           this.curves.push({ graph: g, sub: i, lines });
           this.setStroke(s);
           this.strokeLines(lines);
@@ -591,7 +602,7 @@ export class GraphView {
       }
       case 'region': {
         g.bounds.forEach((b, i) => {
-          const lines = marchImplicit(b.fn, fr, this.cellSize());
+          const lines = marchImplicit(b.fn, fr, this.cell);
           this.curves.push({ graph: g, sub: i, lines });
           this.setStroke(s, b.strict);
           this.strokeLines(lines);
@@ -660,7 +671,7 @@ export class GraphView {
     const s = g.style;
     ctx.fillStyle = this.colorOf(s);
     ctx.globalAlpha = s.fillOpacity;
-    if (g.kind === 'region') fillRegion(ctx, g.margin, fr, this.cellSize());
+    if (g.kind === 'region') fillRegion(ctx, g.margin, fr, this.cell);
     else if (g.kind === 'ineq') fillExplicitIneq(ctx, g.bounds, fr, g.axis, 2);
     else if (g.kind === 'polygon') {
       const pts = g.get();
@@ -1227,7 +1238,7 @@ export class GraphView {
           this.selected = id;
           this.pinned = [];
           this.cb.onSelect(id);
-          this.invalidate();
+          this.invalidatePois();
         }
         this.invalidateOverlay();
         return;
@@ -1325,7 +1336,7 @@ export class GraphView {
           this.selected = null;
           this.pinned = [];
           this.cb.onSelect(null);
-          this.invalidate();
+          this.invalidatePois();
         }
       }
       if (this.mode === 'trace') {
@@ -1362,7 +1373,7 @@ export class GraphView {
     if (this.selected === id) return;
     this.selected = id;
     this.pinned = [];
-    this.invalidate();
+    this.invalidatePois();
   }
 
   /** Render a high-res PNG data URL */

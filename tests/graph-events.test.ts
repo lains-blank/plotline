@@ -76,3 +76,19 @@ describe('pinch zoom', () => {
     expect((v as any).trace).toBeNull();
   });
 });
+
+describe('redraw frequency', () => {
+  it('a new selection finds its points of interest without redrawing the curves', () => {
+    const { v } = fakeView(false);
+    const render = vi.fn();
+    const computePOIs = vi.fn();
+    Object.assign(v, { render, computePOIs, renderOverlay() {}, dirty: false });
+    v.setSelected('a');
+    (v as any).tick();
+    expect(render).not.toHaveBeenCalled();
+    expect(computePOIs).toHaveBeenCalledTimes(1);
+    v.invalidate();
+    (v as any).tick();
+    expect(render).toHaveBeenCalledTimes(1);
+  });
+});
