@@ -25,6 +25,12 @@ fi
   return p;
 }
 
+/** run the installed launcher as on a system with no user-namespace restrictions */
+function launch(bin: string, args: string[] = []) {
+  const proc = mkdtempSync(join(tmpdir(), 'plotline-proc-'));
+  return spawnSync(bin, args, { encoding: 'utf8', env: { ...process.env, PLOTLINE_PROC: proc } }).stdout.trim();
+}
+
 function run(home: string, args: string[], env: Record<string, string> = {}) {
   return spawnSync('sh', [SCRIPT, ...args], {
     env: { PATH: process.env.PATH ?? '', HOME: home, PLOTLINE_OS: 'Linux', PLOTLINE_ARCH: 'x86_64', ...env },
@@ -38,7 +44,7 @@ describe.runIf(linux)('install.sh on Linux', () => {
     const r = run(home, ['--from', fakeAppImage(home, 'first')]);
     expect(r.status, r.stderr).toBe(0);
     const bin = join(home, '.local/bin/plotline');
-    expect(spawnSync(bin, [], { encoding: 'utf8' }).stdout.trim()).toBe('first');
+    expect(launch(bin)).toBe('first');
     const desktop = readFileSync(join(home, '.local/share/applications/plotline.desktop'), 'utf8');
     expect(desktop).toContain('MimeType=application/x-plotline;');
     expect(desktop).toContain(`Exec="${bin}" %f`);
@@ -51,7 +57,7 @@ describe.runIf(linux)('install.sh on Linux', () => {
     expect(run(home, ['--from', fakeAppImage(home, 'first')]).status).toBe(0);
     expect(run(home, ['--from', fakeAppImage(home, 'second')]).status).toBe(0);
     expect(readdirSync(join(home, '.local/share/applications')).filter((f) => f.startsWith('plotline'))).toEqual(['plotline.desktop']);
-    expect(spawnSync(join(home, '.local/bin/plotline'), [], { encoding: 'utf8' }).stdout.trim()).toBe('second');
+    expect(launch(join(home, '.local/bin/plotline'))).toBe('second');
   });
 
   it('launcher turns off Chromium\'s sandbox only where the system forbids what it needs', () => {
