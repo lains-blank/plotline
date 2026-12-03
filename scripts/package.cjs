@@ -1,4 +1,6 @@
-// Package the desktop app and verify the result really contains the current build.
+// Local Linux build (unpacked folder) for testing on this machine: offline, using the Electron
+// binary already in node_modules, and verified byte-for-byte against the current build.
+// Installers for every OS are built by `npm run dist:linux|dist:win|dist:mac` (see CI).
 // Usage: node scripts/package.cjs   (run after `vite build`)
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
@@ -10,7 +12,7 @@ const asarPath = path.join(root, 'release', 'linux-unpacked', 'resources', 'app.
 
 // Note: the previous package is left in place until electron-builder replaces it, so a failed
 // build never leaves the installed app broken; the byte-for-byte check below catches stale output.
-execFileSync(process.execPath, [path.join(root, 'node_modules', 'electron-builder', 'cli.js'), '--linux', 'dir'], {
+execFileSync(process.execPath, [path.join(root, 'node_modules', 'electron-builder', 'cli.js'), '--linux', 'dir', '-c.electronDist=node_modules/electron/dist'], {
   cwd: root,
   stdio: 'inherit',
 });

@@ -8,7 +8,10 @@
     "build": "tsc --noEmit && vite build",
     "start": "vite build && electron .",
     "test": "vitest run",
-    "dist": "vite build && node scripts/package.cjs"
+    "dist": "vite build && node scripts/package.cjs",
+    "dist:linux": "vite build && electron-builder --linux",
+    "dist:win": "vite build && electron-builder --win",
+    "dist:mac": "vite build && electron-builder --mac"
   },
   "author": "Plotline",
   "license": "MIT",
@@ -27,8 +30,7 @@
     "productName": "Plotline",
     "files": [
       "dist/**",
-      "electron/main.cjs",
-      "electron/preload.cjs",
+      "electron/*.cjs",
       "package.json"
     ],
     "directories": {
@@ -36,9 +38,22 @@
     },
     "linux": {
       "target": [
-        "dir"
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
       ],
       "category": "Education",
+      "maintainer": "lains-blank <254365850+lains-blank@users.noreply.github.com>",
+      "synopsis": "Fast desktop graphing calculator",
       "icon": "build/icon.png"
     },
     "fileAssociations": [
@@ -49,6 +64,42 @@
         "icon": "build/icon.png"
       }
     ],
-    "electronDist": "node_modules/electron/dist"
+    "icon": "build/icon.png",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Plotline-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Plotline"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "category": "public.app-category.education",
+      "identity": "-"
+    },
+    "dmg": {
+      "artifactName": "Plotline-${version}.${ext}"
+    },
+    "appImage": {
+      "artifactName": "Plotline-${version}.${ext}"
+    }
   }
 }
