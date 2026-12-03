@@ -75,10 +75,13 @@ install_linux() {
   mkdir -p "$DEST" "$BIN" "$DATA/applications" "$DATA/icons/hicolor/512x512/apps" "$DATA/icons/hicolor/512x512/mimetypes" "$DATA/mime/packages"
   rm -rf "$DEST/app"
   mv "$TMP/squashfs-root" "$DEST/app"
-  # launcher: keep Chromium's sandbox unless the system restricts what it needs (newer Ubuntu)
+  # launcher: keep Chromium's sandbox unless the system forbids the user namespaces it needs
+  # (AppArmor restriction on newer Ubuntu, or the unprivileged_userns_clone switch on Debian)
   cat > "$BIN/plotline" <<EOF
 #!/bin/sh
-if [ "\$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = "1" ]; then
+k="\${PLOTLINE_PROC:-/proc}/sys/kernel"
+if [ "\$(cat "\$k/apparmor_restrict_unprivileged_userns" 2>/dev/null)" = "1" ] ||
+   [ "\$(cat "\$k/unprivileged_userns_clone" 2>/dev/null)" = "0" ]; then
   set -- --no-sandbox "\$@"
 fi
 exec "$DEST/app/plotline" "\$@"

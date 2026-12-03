@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -15,7 +15,7 @@ function fakeAppImage(dir: string, marker: string): string {
     `#!/bin/sh
 if [ "$1" = "--appimage-extract" ]; then
   mkdir -p squashfs-root
-  printf '#!/bin/sh\\necho ${marker}\\n' > squashfs-root/plotline
+  printf '#!/bin/sh\\necho ${marker} "$@"\\n' > squashfs-root/plotline
   chmod +x squashfs-root/plotline
   printf 'png' > squashfs-root/plotline.png
 fi
@@ -52,6 +52,22 @@ describe.runIf(linux)('install.sh on Linux', () => {
     expect(run(home, ['--from', fakeAppImage(home, 'second')]).status).toBe(0);
     expect(readdirSync(join(home, '.local/share/applications')).filter((f) => f.startsWith('plotline'))).toEqual(['plotline.desktop']);
     expect(spawnSync(join(home, '.local/bin/plotline'), [], { encoding: 'utf8' }).stdout.trim()).toBe('second');
+  });
+
+  it('launcher turns off Chromium\'s sandbox only where the system forbids what it needs', () => {
+    const home = mkdtempSync(join(tmpdir(), 'plotline-home-'));
+    expect(run(home, ['--from', fakeAppImage(home, 'app')]).status).toBe(0);
+    const launch = (files: Record<string, string>) => {
+      const proc = mkdtempSync(join(tmpdir(), 'plotline-proc-'));
+      mkdirSync(join(proc, 'sys/kernel'), { recursive: true });
+      for (const [f, v] of Object.entries(files)) writeFileSync(join(proc, 'sys/kernel', f), v + '\n');
+      const r = spawnSync(join(home, '.local/bin/plotline'), ['g.plotline'], { encoding: 'utf8', env: { ...process.env, PLOTLINE_PROC: proc } });
+      return r.stdout.trim();
+    };
+    expect(launch({})).toBe('app g.plotline');
+    expect(launch({ unprivileged_userns_clone: '1', apparmor_restrict_unprivileged_userns: '0' })).toBe('app g.plotline');
+    expect(launch({ apparmor_restrict_unprivileged_userns: '1' })).toBe('app --no-sandbox g.plotline');
+    expect(launch({ unprivileged_userns_clone: '0' })).toBe('app --no-sandbox g.plotline'); // Debian-style switch
   });
 
   it('refuses unsupported systems without touching anything', () => {
