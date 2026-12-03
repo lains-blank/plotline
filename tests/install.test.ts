@@ -124,3 +124,56 @@ describe.runIf(linux)('install.sh on Linux', () => {
     }
   });
 });
+
+describe.runIf(process.platform !== 'win32')('install.sh on macOS (disk-image tools faked)', () => {
+  /** fake hdiutil: "mounts" a dmg whose text is the version, or an empty disk for "broken" */
+  function macTools(dir: string) {
+    const bin = join(dir, 'fakebin');
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, 'hdiutil'),
+      `#!/bin/sh
+if [ "$1" = attach ]; then
+  for a; do mnt="$pkg"; pkg="$a"; done
+  shift; while [ $# -gt 0 ]; do [ "$1" = -mountpoint ] && mnt="$2"; shift; done
+  v="$(cat "$pkg")"
+  [ "$v" = broken ] && exit 0
+  mkdir -p "$mnt/Plotline.app/Contents" && echo "$v" > "$mnt/Plotline.app/Contents/version"
+fi
+exit 0
+`,
+    );
+    writeFileSync(join(bin, 'xattr'), '#!/bin/sh\nexit 0\n');
+    chmodSync(join(bin, 'hdiutil'), 0o755);
+    chmodSync(join(bin, 'xattr'), 0o755);
+    return bin;
+  }
+  function installDmg(home: string, bin: string, version: string) {
+    const dmg = join(home, `Plotline-${version}.dmg`);
+    writeFileSync(dmg, version);
+    return spawnSync('sh', [SCRIPT, '--from', dmg], {
+      env: { PATH: `${bin}:${process.env.PATH}`, HOME: home, PLOTLINE_OS: 'Darwin', PLOTLINE_ARCH: 'arm64' },
+      encoding: 'utf8',
+    });
+  }
+  const installed = (home: string) => readFileSync(join(home, 'Applications/Plotline.app/Contents/version'), 'utf8').trim();
+
+  it('upgrades in place', () => {
+    const home = mkdtempSync(join(tmpdir(), 'plotline-mac-'));
+    const bin = macTools(home);
+    expect(installDmg(home, bin, '1.0.0').status).toBe(0);
+    expect(installDmg(home, bin, '1.1.0').status).toBe(0);
+    expect(installed(home)).toBe('1.1.0');
+    expect(readdirSync(join(home, 'Applications'))).toEqual(['Plotline.app']);
+  });
+
+  it('keeps the installed app when the new one cannot be copied', () => {
+    const home = mkdtempSync(join(tmpdir(), 'plotline-mac-'));
+    const bin = macTools(home);
+    expect(installDmg(home, bin, '1.0.0').status).toBe(0);
+    const r = installDmg(home, bin, 'broken');
+    expect(r.status).not.toBe(0);
+    expect(installed(home)).toBe('1.0.0');
+    expect(readdirSync(join(home, 'Applications'))).toEqual(['Plotline.app']);
+  });
+});

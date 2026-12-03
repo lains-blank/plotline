@@ -158,11 +158,20 @@ install_mac() {
   MNT="$TMP/mnt"
   mkdir -p "$APPS" "$MNT"
   hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$PKG" >/dev/null || die "couldn't open the dmg"
-  rm -rf "$APPS/Plotline.app"
-  cp -R "$MNT/Plotline.app" "$APPS/" || { hdiutil detach "$MNT" >/dev/null 2>&1; die "couldn't copy Plotline.app"; }
+  # copy next to the old app first, so a failed copy leaves the installed version alone
+  NEW="$APPS/.plotline-installing"
+  rm -rf "$NEW" && mkdir -p "$NEW"
+  if ! cp -R "$MNT/Plotline.app" "$NEW/" 2>/dev/null; then
+    hdiutil detach "$MNT" >/dev/null 2>&1
+    rm -rf "$NEW"
+    die "couldn't copy Plotline.app from the dmg (the installed version was left as it was)"
+  fi
   hdiutil detach "$MNT" >/dev/null 2>&1 || true
   # downloaded apps are quarantined; Plotline isn't notarized, so clear it to allow opening
-  xattr -dr com.apple.quarantine "$APPS/Plotline.app" 2>/dev/null || true
+  xattr -dr com.apple.quarantine "$NEW/Plotline.app" 2>/dev/null || true
+  rm -rf "$APPS/Plotline.app"
+  mv "$NEW/Plotline.app" "$APPS/Plotline.app" || die "couldn't move Plotline.app into $APPS"
+  rmdir "$NEW"
   say "Installed Plotline in $APPS. Open it from Launchpad or Spotlight."
 }
 
