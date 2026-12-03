@@ -61,7 +61,7 @@
         "ext": "plotline",
         "name": "Plotline Graph",
         "mimeType": "application/x-plotline",
-        "icon": "build/icon.png"
+        "icon": "file-icon"
       }
     ],
     "icon": "build/icon.png",

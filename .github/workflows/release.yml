@@ -57,6 +57,12 @@ jobs:
       - name: macOS app is signed
         if: runner.os == 'macOS'
         run: codesign --verify --deep --strict --verbose=2 release/mac-universal/Plotline.app
+      - name: macOS .plotline files get the document icon
+        if: runner.os == 'macOS'
+        run: |
+          app=release/mac-universal/Plotline.app/Contents
+          icon=$(plutil -extract CFBundleDocumentTypes.0.CFBundleTypeIconFile raw "$app/Info.plist")
+          test "$icon" = file-icon.icns && test -s "$app/Resources/$icon"
       - name: install.sh installs the dmg and clears quarantine (macOS)
         if: runner.os == 'macOS'
         run: |
