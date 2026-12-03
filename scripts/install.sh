@@ -11,16 +11,29 @@
 set -eu
 
 REPO="lains-blank/plotline"
-API="https://api.github.com/repos/$REPO/releases/latest"
+API="${PLOTLINE_API:-https://api.github.com/repos/$REPO/releases/latest}"
+PAGE="https://github.com/$REPO/releases/latest"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'plotline install: %s\n' "$*" >&2; exit 1; }
+usage() {
+  cat <<'EOF'
+Install Plotline for the current user (no admin rights needed).
+
+  curl -fsSL https://raw.githubusercontent.com/lains-blank/plotline/main/scripts/install.sh | sh
+  curl -fsSL https://raw.githubusercontent.com/lains-blank/plotline/main/scripts/install.sh | sh -s -- --from FILE
+
+Options:
+  --from FILE   install from a downloaded AppImage (Linux) or dmg (macOS) instead of the latest release
+  -h, --help    show this help
+EOF
+}
 
 FROM=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --from) [ $# -ge 2 ] || die "--from needs a file"; FROM="$2"; shift 2 ;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
 done
@@ -41,8 +54,18 @@ case "$OS" in
   *) die "unsupported system: $OS (on Windows, download the installer from https://github.com/$REPO/releases/latest)" ;;
 esac
 
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT INT TERM
+# Work folder. On Linux it sits next to the install (same disk, so moving the app in is instant;
+# /tmp may be small or mounted noexec, which would stop the AppImage from unpacking).
+if [ "$OS" = Linux ]; then
+  DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
+  mkdir -p "$DATA/plotline" || die "can't create $DATA/plotline"
+  TMP="$(mktemp -d "$DATA/plotline/.install.XXXXXX")" || die "can't create a work folder in $DATA/plotline"
+  trap 'rm -rf "$TMP"; rmdir "$DATA/plotline" 2>/dev/null || true' EXIT
+else
+  TMP="$(mktemp -d)" || die "can't create a temporary folder"
+  trap 'rm -rf "$TMP"' EXIT
+fi
+trap 'exit 1' INT TERM
 
 fetch() { # url dest
   if command -v curl >/dev/null 2>&1; then curl -fsSL "$1" -o "$2"
@@ -55,16 +78,25 @@ if [ -n "$FROM" ]; then
   PKG="$FROM"
 else
   say "Finding the latest Plotline release…"
-  fetch "$API" "$TMP/release.json" || die "couldn't reach GitHub"
+  if command -v curl >/dev/null 2>&1; then
+    code="$(curl -sSL -o "$TMP/release.json" -w '%{http_code}' "$API" 2>/dev/null)" || code=000
+  elif command -v wget >/dev/null 2>&1; then
+    if wget -qO "$TMP/release.json" "$API"; then code=200; else code=000; fi
+  else die "needs curl or wget"; fi
+  case "$code" in
+    200) ;;
+    403|429) die "GitHub's hourly limit on requests from your network was reached. Try again later, or download Plotline from $PAGE" ;;
+    000) die "couldn't reach GitHub (are you online?). You can also download Plotline from $PAGE" ;;
+    *) die "GitHub answered with error $code. You can download Plotline from $PAGE" ;;
+  esac
   URL="$(grep -o "\"browser_download_url\": *\"[^\"]*Plotline-[^\"]*\.$EXT\"" "$TMP/release.json" | head -n 1 | sed 's/.*"\(https[^"]*\)"$/\1/')"
-  [ -n "$URL" ] || die "the latest release has no .$EXT download"
+  [ -n "$URL" ] || die "the latest release has no .$EXT download; see $PAGE"
   say "Downloading ${URL##*/}…"
   PKG="$TMP/${URL##*/}"
   fetch "$URL" "$PKG" || die "download failed"
 fi
 
 install_linux() {
-  DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
   DEST="$DATA/plotline"
   BIN="$HOME/.local/bin"
   # unpack instead of running the AppImage directly: works without FUSE (libfuse2)

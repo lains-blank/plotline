@@ -1,4 +1,6 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -74,6 +76,42 @@ describe.runIf(linux)('install.sh on Linux', () => {
     expect(launch({ unprivileged_userns_clone: '1', apparmor_restrict_unprivileged_userns: '0' })).toBe('app g.plotline');
     expect(launch({ apparmor_restrict_unprivileged_userns: '1' })).toBe('app --no-sandbox g.plotline');
     expect(launch({ unprivileged_userns_clone: '0' })).toBe('app --no-sandbox g.plotline'); // Debian-style switch
+  });
+
+  it('works when the system temp folder is unusable (noexec or tiny /tmp) and leaves no temp files', () => {
+    const home = mkdtempSync(join(tmpdir(), 'plotline-home-'));
+    const r = run(home, ['--from', fakeAppImage(home, 'app')], { TMPDIR: join(home, 'missing/tmp') });
+    expect(r.status, r.stderr).toBe(0);
+    expect(launch(join(home, '.local/bin/plotline'))).toBe('app');
+    expect(readdirSync(join(home, '.local/share/plotline'))).toEqual(['app']);
+  });
+
+  it('--help works when the script is piped into sh', () => {
+    const r = spawnSync('sh', ['-s', '--', '--help'], { input: readFileSync(SCRIPT), encoding: 'utf8' });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('--from');
+  });
+
+  it("says when GitHub's request limit was hit, rather than that it couldn't be reached", async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(403, { 'content-type': 'application/json' });
+      res.end('{"message":"API rate limit exceeded"}');
+    });
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    const api = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+    const home = mkdtempSync(join(tmpdir(), 'plotline-home-'));
+    const r = await new Promise<{ status: number | null; stderr: string }>((ok) => {
+      const c = spawn('sh', [SCRIPT], { env: { PATH: process.env.PATH ?? '', HOME: home, PLOTLINE_OS: 'Linux', PLOTLINE_ARCH: 'x86_64', PLOTLINE_API: api } });
+      let stderr = '';
+      c.stderr.on('data', (d) => (stderr += d));
+      c.on('close', (status) => ok({ status, stderr }));
+    });
+    server.close();
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toMatch(/limit/i);
+    expect(r.stderr).not.toMatch(/couldn't reach/i);
+    expect(r.stderr).toContain('github.com/lains-blank/plotline/releases/latest');
+    expect(existsSync(join(home, '.local/share/plotline'))).toBe(false);
   });
 
   it('refuses unsupported systems without touching anything', () => {
