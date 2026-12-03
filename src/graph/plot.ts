@@ -307,8 +307,6 @@ class EdgeSolver {
   constructor(
     public g: Grid,
     public F: (x: number, y: number) => number,
-    public fr: Frame,
-    public refine: boolean,
   ) {
     const { cols, rows } = g;
     this.hx = new Float64Array(cols * (rows + 1)).fill(NaN);
@@ -325,7 +323,6 @@ class EdgeSolver {
       va = fa,
       vb = fb;
     let s = va / (va - vb);
-    if (!this.refine) return s;
     let side = 0;
     for (let it = 0; it < 6; it++) {
       const vs = eval1(s);
@@ -426,18 +423,22 @@ class EdgeSolver {
 /** Implicit curve F(x,y)=0 → polylines (screen coords) */
 export function marchImplicit(F: (x: number, y: number) => number, fr: Frame, cell = 4): Polyline[] {
   const g = makeGrid(F, fr, cell);
-  const es = new EdgeSolver(g, F, fr, true);
+  const es = new EdgeSolver(g, F);
   const { cols, rows, vals } = g;
   const W1 = cols + 1;
-  const adj = new Map<number, number[]>();
-  const pts = new Map<number, [number, number]>();
-  const link = (a: number, b: number) => {
-    let l = adj.get(a);
-    if (!l) adj.set(a, (l = []));
-    l.push(b);
-    let m = adj.get(b);
-    if (!m) adj.set(b, (m = []));
-    m.push(a);
+  // Crossing points live on grid edges. An edge is shared by at most two cells and each cell joins
+  // it to one other edge, so every point has at most two neighbours (slots A and B).
+  const E = cols * (rows + 1) + (cols + 1) * rows;
+  const px = new Float64Array(E);
+  const py = new Float64Array(E);
+  const nbA = new Int32Array(E).fill(-1);
+  const nbB = new Int32Array(E).fill(-1);
+  const order: number[] = []; // points in the order they were first linked
+  const attach = (a: number, b: number) => {
+    if (nbA[a] < 0) {
+      nbA[a] = b;
+      order.push(a);
+    } else nbB[a] = b;
   };
   for (let j = 0; j < rows; j++) {
     for (let i = 0; i < cols; i++) {
@@ -462,55 +463,50 @@ export function marchImplicit(F: (x: number, y: number) => number, fr: Frame, ce
         if (!p1 || !p2) continue;
         const id1 = es.edgeId(i, j, e1);
         const id2 = es.edgeId(i, j, e2);
-        pts.set(id1, p1);
-        pts.set(id2, p2);
-        link(id1, id2);
+        px[id1] = p1[0];
+        py[id1] = p1[1];
+        px[id2] = p2[0];
+        py[id2] = p2[1];
+        attach(id1, id2);
+        attach(id2, id1);
       }
     }
   }
-  // chain into polylines
+  // chain into polylines, walking each link once (usedA/usedB mark a point's two slots)
+  const usedA = new Uint8Array(E);
+  const usedB = new Uint8Array(E);
   const out: Polyline[] = [];
-  const used = new Set<string>();
-  const key = (a: number, b: number) => (a < b ? `${a},${b}` : `${b},${a}`);
   const walk = (start: number) => {
-    const line: Polyline = [];
-    const p0 = pts.get(start)!;
-    line.push(p0[0], p0[1]);
-    let prev = -1;
+    const line: Polyline = [px[start], py[start]];
     let cur = start;
     while (true) {
-      const nbrs = adj.get(cur)!;
-      let nxt = -1;
-      for (const n of nbrs) {
-        if (n !== prev && !used.has(key(cur, n))) {
-          nxt = n;
-          break;
-        }
-      }
-      if (nxt < 0) {
-        // allow going back along a duplicate edge
-        for (const n of nbrs) if (!used.has(key(cur, n))) nxt = n;
-        if (nxt < 0) break;
-      }
-      used.add(key(cur, nxt));
-      const p = pts.get(nxt)!;
-      line.push(p[0], p[1]);
-      prev = cur;
+      let nxt: number;
+      if (!usedA[cur]) {
+        usedA[cur] = 1;
+        nxt = nbA[cur];
+      } else if (nbB[cur] >= 0 && !usedB[cur]) {
+        usedB[cur] = 1;
+        nxt = nbB[cur];
+      } else break;
+      // mark the same link from the other end
+      if (nbA[nxt] === cur && !usedA[nxt]) usedA[nxt] = 1;
+      else usedB[nxt] = 1;
+      line.push(px[nxt], py[nxt]);
       cur = nxt;
       if (cur === start) break;
     }
     if (line.length >= 4) out.push(line);
   };
-  // start from endpoints first (degree 1) so open curves come out whole
-  for (const [id, nb] of adj) if (nb.length === 1 && !used.has(key(id, nb[0]))) walk(id);
-  for (const [id, nb] of adj) for (const n of nb) if (!used.has(key(id, n))) walk(id);
+  // start from endpoints first (one neighbour) so open curves come out whole
+  for (const id of order) if (nbB[id] < 0 && !usedA[id]) walk(id);
+  for (const id of order) while (!usedA[id] || (nbB[id] >= 0 && !usedB[id])) walk(id);
   return out;
 }
 
 /** Fill region where G(x,y) > 0. Draws into the given path. */
 export function fillRegion(ctx: CanvasRenderingContext2D, G: (x: number, y: number) => number, fr: Frame, cell = 4) {
   const g = makeGrid(G, fr, cell);
-  const es = new EdgeSolver(g, G, fr, true);
+  const es = new EdgeSolver(g, G);
   const { cols, rows, vals } = g;
   const W1 = cols + 1;
   const inside = (v: number) => v > 0;
