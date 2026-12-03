@@ -14,8 +14,11 @@ Plotline isn't signed with a paid certificate, so each system asks once whether 
 
 ### macOS (Apple Silicon and Intel)
 1. Download `Plotline-x.y.z.dmg`, open it and drag **Plotline** into **Applications**.
-2. The first time, **right-click Plotline → Open → Open** (or run
-   `xattr -dr com.apple.quarantine /Applications/Plotline.app` in Terminal).
+2. Open Plotline once. macOS says it can't check it for malicious software; click **Done**.
+3. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to
+   *"Plotline" was blocked*, then confirm. After that it opens normally.
+
+   (Or skip steps 2–3 by running `xattr -dr com.apple.quarantine /Applications/Plotline.app` in Terminal.)
 
 Or install from Terminal in one step (no warning):
 ```bash
