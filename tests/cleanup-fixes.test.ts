@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { defaultSettings, newExpr, sanitizeViewport } from '../src/doc';
+import { defaultSettings, newColumn, newExpr, newTable, sanitizeViewport } from '../src/doc';
 import { Engine } from '../src/engine';
 import { gridTicks } from '../src/graph/plot';
 import { formatNumber } from '../src/math/format';
 import { baseName } from '../src/platform';
+import { compileNode } from '../src/math/compile';
+import { parseExpr } from '../src/math/parser';
 
 const valueOf = (latex: string) => {
   const e = new Engine();
@@ -57,5 +59,36 @@ describe('fixes from the final cleanup pass', () => {
     expect(sanitizeViewport({ xmin: 0, xmax: 0, ymin: -1, ymax: 1 })).toEqual(def);
     expect(sanitizeViewport({ xmin: 0, xmax: 1, ymin: 'a', ymax: 1 })).toEqual(def);
     expect(sanitizeViewport({ xmin: 0, xmax: 1, ymin: 2, ymax: 1 })).toEqual(def);
+  });
+
+  it('the regression fit cache stays bounded while a regression is edited', () => {
+    const t = newTable([newColumn('x_{1}', ['1', '2', '3', '4']), newColumn('y_{1}', ['2', '4', '5', '8'])]);
+    const reg = newExpr('');
+    const e = new Engine();
+    for (let k = 0; k < 400; k++) {
+      reg.latex = `y_{1}\\sim mx_{1}+${k}`;
+      e.build([t, reg], defaultSettings());
+    }
+    expect(e.outputs.get(reg.id)!.regression!.params[0].value).toBeCloseTo(-3933 / 30, 9); // m for y₁ ~ mx₁ + 399
+    expect((e as any).regCache.size).toBeLessThanOrEqual(100);
+  });
+});
+
+describe('compiled code reuse', () => {
+  it('the same expression always compiles to the same source (so its compiled function is reused)', () => {
+    const env = () => ({ globals: new Map(), funcs: new Map(), deg: false });
+    const latex = '\\left[1,2,3\\right]^{2}\\cdot\\left(\\sum_{n=1}^{5}n\\right)+\\int_{0}^{1}t^{2}dt';
+    const a = compileNode(parseExpr(latex), env(), [], [], {});
+    const b = compileNode(parseExpr(latex), env(), [], [], {});
+    expect(a.src).toBe(b.src);
+    expect(a.fn()).toEqual(b.fn());
+  });
+  it('functions compiled from the same source still read their own engine values', () => {
+    const e1 = new Engine();
+    const e2 = new Engine();
+    e1.build([newExpr('a=2'), newExpr('a\\cdot3')], defaultSettings());
+    const items = [newExpr('a=5'), newExpr('a\\cdot3')];
+    e2.build(items, defaultSettings());
+    expect(e2.outputs.get(items[1].id)!.value).toBe('15');
   });
 });
