@@ -1,6 +1,6 @@
 {
   "name": "plotline",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Plotline - a fast desktop graphing calculator",
   "main": "electron/main.cjs",
   "scripts": {
