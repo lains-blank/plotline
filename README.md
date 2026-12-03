@@ -2,17 +2,59 @@
 
 A fast desktop graphing calculator (Electron + TypeScript + Canvas, MathLive for math input).
 
-## Run
+## Install
 
+Download the file for your system from the **[latest release](https://github.com/lains-blank/plotline/releases/latest)**.
+Plotline isn't signed with a paid certificate, so each system asks once whether you trust it.
+
+### Windows
+1. Download `Plotline-Setup-x.y.z.exe` and run it. It installs for your user only (no admin prompt)
+   and adds Start-menu and desktop shortcuts.
+2. If Windows shows *"Windows protected your PC"*, click **More info → Run anyway**.
+
+### macOS (Apple Silicon and Intel)
+1. Download `Plotline-x.y.z.dmg`, open it and drag **Plotline** into **Applications**.
+2. The first time, **right-click Plotline → Open → Open** (or run
+   `xattr -dr com.apple.quarantine /Applications/Plotline.app` in Terminal).
+
+Or install from Terminal in one step (no warning):
 ```bash
-plotline                 # installed launcher (also in your app menu)
-npm start                # build + run from source
-npm run dev              # browser dev server at http://localhost:5199
-npm test                 # math engine unit tests
-npm run dist             # package to release/linux-unpacked (offline; verifies the packaged files)
+curl -fsSL https://raw.githubusercontent.com/lains-blank/plotline/main/scripts/install.sh | sh
 ```
 
-Node lives in `~/.local/node/bin` (add it to PATH to use npm).
+### Linux (x86-64)
+One command, no root needed. It adds the `plotline` command, a menu entry and the `.plotline` file type:
+```bash
+curl -fsSL https://raw.githubusercontent.com/lains-blank/plotline/main/scripts/install.sh | sh
+```
+Or download a package:
+- **Ubuntu / Debian:** `sudo apt install ./plotline_x.y.z_amd64.deb`
+- **Any distribution:** `Plotline-x.y.z.AppImage`, then `chmod +x Plotline-*.AppImage` and run it.
+  If it says *"AppImages require FUSE"*, install FUSE 2 (`sudo apt install libfuse2t64` on Ubuntu 24.04+)
+  or use the command above, which doesn't need it.
+
+Plotline checks GitHub once per launch for a newer version and shows a small notice when there is
+one. Turn it off under **Graph settings → Check for new versions**.
+
+## Develop
+
+Requires Node.js 22 or newer.
+
+```bash
+npm ci                   # install dependencies
+npm start                # build + run from source
+npm run dev              # browser dev server at http://localhost:5199
+npm test                 # unit tests
+npm run dist             # Linux folder build in release/linux-unpacked (offline; verifies the packaged files)
+npm run dist:linux       # AppImage + .deb   (dist:win and dist:mac build on those systems)
+```
+
+## Releasing
+
+1. Bump `version` in `package.json` and commit.
+2. Tag and push: `git tag vX.Y.Z && git push origin main vX.Y.Z`
+3. The **Release** workflow tests, builds the installers on Windows, macOS and Linux, launches each
+   once, and publishes them on a GitHub Release. The tag must match `package.json`'s version.
 
 ## Features
 
@@ -29,6 +71,7 @@ Node lives in `~/.local/node/bin` (add it to PATH to use npm).
   `y_1 ~ …` with free parameters. Linear-in-parameter models are solved exactly; others use
   Levenberg–Marquardt with data-driven starting guesses. Shows R².
 - **Statistics**: mean, median, stdev(p), var(p), mad, quartile, quantile, cov, corr, sort, unique, join, normalpdf/cdf…
+- **Desktop**: Windows, macOS and Linux installers, `.plotline` file association, update notice
 - **Graph**: pan/zoom/pinch, trace, points of interest (intercepts, extrema, intersections; double-click one to
   save it as a point), draggable points, ≤/≥ toggle for inequalities, `.plotline` file association,
   π-labeled axis, degrees mode, dark mode, PNG export, save/open `.plotline` files, undo/redo, autosave
