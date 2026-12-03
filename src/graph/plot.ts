@@ -439,18 +439,28 @@ export function marchImplicit(F: (x: number, y: number) => number, fr: Frame, ce
   const { cols, rows, vals } = g;
   const W1 = cols + 1;
   // Crossing points live on grid edges. An edge is shared by at most two cells and each cell joins
-  // it to one other edge, so every point has at most two neighbours (slots A and B).
-  const E = cols * (rows + 1) + (cols + 1) * rows;
-  const px = new Float64Array(E);
-  const py = new Float64Array(E);
-  const nbA = new Int32Array(E).fill(-1);
-  const nbB = new Int32Array(E).fill(-1);
-  const order: number[] = []; // points in the order they were first linked
+  // it to one other edge, so every point has at most two neighbours (slots A and B). Points are
+  // numbered in the order they are first linked; `index` maps a grid edge to its point.
+  const index = new Map<number, number>();
+  const px: number[] = [];
+  const py: number[] = [];
+  const nbA: number[] = [];
+  const nbB: number[] = [];
+  const pointOn = (edge: number, p: [number, number]) => {
+    let k = index.get(edge);
+    if (k === undefined) {
+      k = px.length;
+      index.set(edge, k);
+      px.push(p[0]);
+      py.push(p[1]);
+      nbA.push(-1);
+      nbB.push(-1);
+    }
+    return k;
+  };
   const attach = (a: number, b: number) => {
-    if (nbA[a] < 0) {
-      nbA[a] = b;
-      order.push(a);
-    } else nbB[a] = b;
+    if (nbA[a] < 0) nbA[a] = b;
+    else nbB[a] = b;
   };
   for (let j = 0; j < rows; j++) {
     for (let i = 0; i < cols; i++) {
@@ -473,20 +483,17 @@ export function marchImplicit(F: (x: number, y: number) => number, fr: Frame, ce
         const p1 = es.edgePoint(i, j, e1);
         const p2 = es.edgePoint(i, j, e2);
         if (!p1 || !p2) continue;
-        const id1 = es.edgeId(i, j, e1);
-        const id2 = es.edgeId(i, j, e2);
-        px[id1] = p1[0];
-        py[id1] = p1[1];
-        px[id2] = p2[0];
-        py[id2] = p2[1];
-        attach(id1, id2);
-        attach(id2, id1);
+        const k1 = pointOn(es.edgeId(i, j, e1), p1);
+        const k2 = pointOn(es.edgeId(i, j, e2), p2);
+        attach(k1, k2);
+        attach(k2, k1);
       }
     }
   }
   // chain into polylines, walking each link once (usedA/usedB mark a point's two slots)
-  const usedA = new Uint8Array(E);
-  const usedB = new Uint8Array(E);
+  const n = px.length;
+  const usedA = new Uint8Array(n);
+  const usedB = new Uint8Array(n);
   const out: Polyline[] = [];
   const walk = (start: number) => {
     const line: Polyline = [px[start], py[start]];
@@ -510,8 +517,8 @@ export function marchImplicit(F: (x: number, y: number) => number, fr: Frame, ce
     if (line.length >= 4) out.push(line);
   };
   // start from endpoints first (one neighbour) so open curves come out whole
-  for (const id of order) if (nbB[id] < 0 && !usedA[id]) walk(id);
-  for (const id of order) while (!usedA[id] || (nbB[id] >= 0 && !usedB[id])) walk(id);
+  for (let k = 0; k < n; k++) if (nbB[k] < 0 && !usedA[k]) walk(k);
+  for (let k = 0; k < n; k++) while (!usedA[k] || (nbB[k] >= 0 && !usedB[k])) walk(k);
   return out;
 }
 
