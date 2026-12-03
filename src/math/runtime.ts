@@ -78,8 +78,7 @@ export function nthroot(a: number, n: number): number {
 }
 
 export function mod(a: number, b: number): number {
-  const r = a - b * Math.floor(a / b);
-  return r;
+  return a - b * Math.floor(a / b);
 }
 
 export function round(x: number, n?: number): number {
@@ -237,8 +236,7 @@ export function cumsum(L: number[]): number[] {
 
 export function range(a: number, b: number, step?: number): number[] {
   if (!Number.isFinite(a) || !Number.isFinite(b)) return [];
-  let st = step ?? (b >= a ? 1 : -1);
-  if (step !== undefined) st = step;
+  const st = step ?? (b >= a ? 1 : -1);
   if (st === 0 || Number.isNaN(st)) return [];
   const n = Math.floor((b - a) / st + 1e-9) + 1;
   if (n <= 0) return [];

@@ -1,6 +1,7 @@
 // Graph canvas: drawing + interaction
 import type { DragSpec, Graph, Pt } from '../engine';
 import { formatNumber, sup } from '../math/format';
+import { gcd } from '../math/runtime';
 import type { Settings, Style, Viewport } from '../types';
 import { fillExplicitIneq, fillRegion, Frame, fromSX, fromSY, GridMemo, gridTicks, marchImplicit, Polyline, sampleExplicit, sampleParam, toSX, toSY } from './plot';
 
@@ -154,10 +155,6 @@ function piStep(rawUnits: number): [number, number] {
   return niceStep(rawUnits);
 }
 
-function gcd(a: number, b: number): number {
-  return b ? gcd(b, a % b) : a;
-}
-
 function piLabel(k: number, step: number): string {
   // value = k*step*π
   if (k === 0) return '0';
@@ -167,7 +164,7 @@ function piLabel(k: number, step: number): string {
   }
   const den = Math.round(1 / step);
   let num = k;
-  const g = gcd(Math.abs(num), den);
+  const g = gcd(num, den);
   num /= g;
   const d = den / g;
   const sign = num < 0 ? '−' : '';
@@ -649,9 +646,7 @@ export class GraphView {
         const pts = g.get();
         if (pts.length < 2) break;
         this.setStroke(s);
-        ctx.beginPath();
-        pts.forEach((p, i) => (i ? ctx.lineTo(toSX(fr, p[0]), toSY(fr, p[1])) : ctx.moveTo(toSX(fr, p[0]), toSY(fr, p[1]))));
-        ctx.closePath();
+        this.polygonPath(pts, fr);
         ctx.stroke();
         done();
         break;
@@ -684,14 +679,17 @@ export class GraphView {
     ctx.globalAlpha = s.fillOpacity;
     if (g.kind === 'region') fillRegion(ctx, g.margin, fr, this.cell, this.grids);
     else if (g.kind === 'ineq') fillExplicitIneq(ctx, g.bounds, fr, g.axis, 2);
-    else if (g.kind === 'polygon') {
-      const pts = g.get();
-      ctx.beginPath();
-      pts.forEach((p, i) => (i ? ctx.lineTo(toSX(fr, p[0]), toSY(fr, p[1])) : ctx.moveTo(toSX(fr, p[0]), toSY(fr, p[1]))));
-      ctx.closePath();
-    }
+    else if (g.kind === 'polygon') this.polygonPath(g.get(), fr);
     ctx.fill();
     ctx.globalAlpha = 1;
+  }
+
+  /** Closed path through the points (world coordinates) */
+  private polygonPath(pts: Pt[], fr: Frame) {
+    const { ctx } = this;
+    ctx.beginPath();
+    pts.forEach((p, i) => (i ? ctx.lineTo(toSX(fr, p[0]), toSY(fr, p[1])) : ctx.moveTo(toSX(fr, p[0]), toSY(fr, p[1]))));
+    ctx.closePath();
   }
 
   private drawPoints(g: Extract<Graph, { kind: 'points' }>, fr: Frame) {
@@ -1040,8 +1038,7 @@ export class GraphView {
     for (const p of this.pinned) labelAt(p.x, p.y, th.poi, p.kind);
     if (this.hoverPoi) labelAt(this.hoverPoi.x, this.hoverPoi.y, th.poi, this.hoverPoi.kind);
     if (this.trace) labelAt(this.trace.wx, this.trace.wy, this.colorOf(this.trace.graph.style));
-    if (this.hoverPt && this.mode !== 'drag') labelAt(this.hoverPt.x, this.hoverPt.y, this.colorOf(this.hoverPt.graph.style));
-    if (this.mode === 'drag' && this.hoverPt) labelAt(this.hoverPt.x, this.hoverPt.y, this.colorOf(this.hoverPt.graph.style));
+    if (this.hoverPt) labelAt(this.hoverPt.x, this.hoverPt.y, this.colorOf(this.hoverPt.graph.style));
   }
 
   // ---------- hit testing ----------
@@ -1089,15 +1086,12 @@ export class GraphView {
   }
 
   /** Trace point on y = f(x) (or x = f(y)) under the pointer, with a clean independent coordinate */
-  private traceExplicit(g: Graph, sub: number, sx: number, sy: number): TraceTarget {
+  private traceExplicit(g: Extract<Graph, { kind: 'explicit' }>, sub: number, sx: number, sy: number): TraceTarget {
     const fr = this.frame();
     const ux = (fr.xmax - fr.xmin) / fr.W;
     const uy = (fr.ymax - fr.ymin) / fr.H;
-    const f = (u: number): number => {
-      const r = (g as Extract<Graph, { kind: 'explicit' }>).fn(u);
-      return (g as Extract<Graph, { kind: 'explicit' }>).list ? r[sub] : r;
-    };
-    if (g.kind === 'explicit' && g.axis === 'x') {
+    const f = (u: number): number => (g.list ? g.fn(u)[sub] : g.fn(u));
+    if (g.axis === 'x') {
       const wy = niceAt(fromSY(fr, sy), uy);
       const wx = cleanValue(f(wy), wy, fr.xmax - fr.xmin);
       return { graph: g, sub, sx: toSX(fr, wx), sy: toSY(fr, wy), wx, wy };

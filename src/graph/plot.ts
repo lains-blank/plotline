@@ -593,15 +593,10 @@ export function fillExplicitIneq(
   let bot: number[] = [];
   const flush = () => {
     if (top.length >= 4) {
-      if (axis === 'y') {
-        ctx.moveTo(top[0], top[1]);
-        for (let k = 2; k < top.length; k += 2) ctx.lineTo(top[k], top[k + 1]);
-        for (let k = bot.length - 2; k >= 0; k -= 2) ctx.lineTo(bot[k], bot[k + 1]);
-      } else {
-        ctx.moveTo(top[0], top[1]);
-        for (let k = 2; k < top.length; k += 2) ctx.lineTo(top[k], top[k + 1]);
-        for (let k = bot.length - 2; k >= 0; k -= 2) ctx.lineTo(bot[k], bot[k + 1]);
-      }
+      // along one bound, back along the other
+      ctx.moveTo(top[0], top[1]);
+      for (let k = 2; k < top.length; k += 2) ctx.lineTo(top[k], top[k + 1]);
+      for (let k = bot.length - 2; k >= 0; k -= 2) ctx.lineTo(bot[k], bot[k + 1]);
       ctx.closePath();
     }
     top = [];

@@ -260,11 +260,7 @@ export class Engine {
       try {
         d.run();
       } catch (e) {
-        const o = this.out(d.itemId);
-        if (!o.error) {
-          o.error = (e as Error).message;
-          if (e instanceof MathError && e.missing) o.missing = e.missing.filter((m) => !RESERVED.has(m) && m !== 't');
-        }
+        if (!this.out(d.itemId).error) this.reportError(d.itemId, e);
         for (const n of d.names) {
           if (!this.env.funcs.has(n)) {
             this.env.globals.set(n, 'n');
@@ -290,14 +286,19 @@ export class Engine {
       try {
         this.graphItem(item, stmt);
       } catch (e) {
-        const o = this.out(item.id);
-        o.error = (e as Error).message;
-        if (e instanceof MathError && e.missing) o.missing = e.missing.filter((m) => !RESERVED.has(m) && m !== 't');
+        this.reportError(item.id, e);
       }
     }
     // order graphs by item order
     const order = new Map(items.map((it, i) => [it.id, i]));
     this.graphs.sort((a, b) => (order.get(a.itemId) ?? 0) - (order.get(b.itemId) ?? 0));
+  }
+
+  /** Show an error on an item, with the undefined names it needs (for the "add slider" buttons) */
+  private reportError(itemId: string, e: unknown) {
+    const o = this.out(itemId);
+    o.error = (e as Error).message;
+    if (e instanceof MathError && e.missing) o.missing = e.missing.filter((m) => !RESERVED.has(m) && m !== 't');
   }
 
   /** Re-evaluate values after slider changes (compiled code is reused) */
@@ -360,9 +361,8 @@ export class Engine {
       run: () => {
         const o = this.out(item.id);
         o.defines = name;
-        const free = allNames(rhs);
         for (const r of ['x', 'y']) {
-          if (free.has(r))
+          if (deps.has(r))
             throw new MathError(`Definitions can't use ${r}. Try a function like ${displayName(name)}(${r}) = …`);
         }
         const c = this.compile(rhs);

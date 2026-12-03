@@ -1,5 +1,5 @@
 // AST → JavaScript compiler with static types and list broadcasting
-import { MathError, Node, num } from './ast';
+import { MathError, Node } from './ast';
 import { diff, mapChildren, subst } from './deriv';
 import { FUNCTION_SET, displayName as pretty } from './names';
 import * as R from './runtime';
@@ -693,7 +693,7 @@ export class Compiler {
       case 'quartile':
       case 'quantile': {
         need(2);
-        if (!isList(args[0].t) || args[0].t !== 'L') throw new MathError(`${name} needs a list`);
+        if (args[0].t !== 'L') throw new MathError(`${name} needs a list`);
         const fn = name === 'quartile' ? 'quartile' : 'quantile';
         return this.lift([args[1]], ([q]) => ({ c: `R.${fn}(${args[0].c},${q})`, t: 'n' }));
       }
@@ -793,4 +793,3 @@ type Factory = (V: Record<string, unknown>, R: unknown) => (...a: number[]) => a
  */
 const FACTORIES = new Map<string, Factory>();
 
-export { num };

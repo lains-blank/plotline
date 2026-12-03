@@ -713,6 +713,14 @@ export class ExpressionList {
     }
   }
 
+  /** Show a value the app wrote (slider, animation) in an expression's field, unless the user is typing in it */
+  syncField(id: string, latex: string) {
+    const row = this.rows.get(id);
+    if (!(row instanceof ExprRow) || row.mf.value === latex) return;
+    if (document.activeElement === row.mf && performance.now() - row.lastInput < 2000) return;
+    row.mf.setValue(latex, { silenceNotifications: true });
+  }
+
   updateRow(id: string) {
     const it = this.app.items().find((i) => i.id === id);
     const row = this.rows.get(id);
