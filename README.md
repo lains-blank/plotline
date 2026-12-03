@@ -34,7 +34,7 @@ Or download a package:
   or use the command above, which doesn't need it.
 
 Plotline checks GitHub once per launch for a newer version and shows a small notice when there is
-one. Turn it off under **Graph settings → Check for new versions**.
+one. Turn it off under **Graph settings → Check for new versions** (it stays off for every graph).
 
 ## Develop
 

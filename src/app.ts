@@ -14,6 +14,7 @@ import { COLORS } from './types';
 import type { ExprItem, GraphDoc, Item, Settings, SliderCfg, Style, TableItem, Viewport } from './types';
 import { closePopover, h, ICONS, menu, openPopover, toast } from './ui/dom';
 import { AppApi, ExpressionList } from './ui/list';
+import { loadPrefs, savePrefs } from './prefs';
 import { openExamples, openHelp, openRegressionPicker, openSettingsPopover, openStylePopover } from './ui/panels';
 
 interface NativeApi {
@@ -81,7 +82,7 @@ export class App implements AppApi {
   }
 
   private async checkUpdates() {
-    if (!this.doc.settings.checkUpdates) return;
+    if (!loadPrefs(localStorage).checkUpdates) return;
     const u = await checkForUpdate(__APP_VERSION__, (...a) => fetch(...a));
     if (!u || document.getElementById('update-notice')) return;
     const close = h('button', { class: 'update-close', title: 'Dismiss', onclick: () => note.remove() }, '×');
@@ -1043,7 +1044,10 @@ export class App implements AppApi {
           this.scheduleSave();
         },
         evalConst: (s, f) => this.evalConst(s, f),
-      });
+      }, this.native ? {
+        checked: loadPrefs(localStorage).checkUpdates,
+        change: (on) => savePrefs(localStorage, { ...loadPrefs(localStorage), checkUpdates: on }),
+      } : undefined);
     // title editing
     const title = $('doc-title');
     title.contentEditable = 'true';

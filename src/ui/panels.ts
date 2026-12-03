@@ -106,11 +106,19 @@ function slider(label: string, v: number, min: number, max: number, step: number
   return h('div', { class: 'row' }, h('label', {}, label), r, val);
 }
 
+function updatesCheck(u: { checked: boolean; change: (on: boolean) => void }) {
+  const c = h('input', { type: 'checkbox', checked: u.checked });
+  c.addEventListener('change', () => u.change(c.checked));
+  return h('label', { class: 'check' }, c, 'Check for new versions');
+}
+
 export function openSettingsPopover(
   anchor: HTMLElement,
   settings: Settings,
   vp: Viewport,
   on: { change: (p: Partial<Settings>) => void; viewport: (vp: Viewport) => void; evalConst: (s: string, f: number) => number },
+  /** app preference (desktop only); omitted in the browser */
+  updates?: { checked: boolean; change: (on: boolean) => void },
 ) {
   const content = h('div', { style: 'width:280px' });
   const check = (label: string, key: keyof Settings) => {
@@ -165,7 +173,7 @@ export function openSettingsPopover(
   content.append(
     h('div', { class: 'pop-section' }, h('div', { class: 'pop-title' }, 'Grid'), check('Grid', 'grid'), check('Minor gridlines', 'minorGrid'), check('Axes', 'axes'), check('Axis numbers', 'axisNumbers'), check('x-axis in multiples of π', 'piLabels'), check('Lock viewport', 'lockViewport')),
     h('div', { class: 'pop-section' }, h('div', { class: 'pop-title' }, 'Angles'), angle),
-    h('div', { class: 'pop-section' }, h('div', { class: 'pop-title' }, 'Appearance'), theme, check('Check for new versions', 'checkUpdates')),
+    h('div', { class: 'pop-section' }, h('div', { class: 'pop-title' }, 'Appearance'), theme, ...(updates ? [updatesCheck(updates)] : [])),
     h(
       'div',
       { class: 'pop-section' },
