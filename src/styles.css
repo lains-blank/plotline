@@ -1157,3 +1157,28 @@ body > .ML__keyboard {
   padding: 3px 6px;
   font-size: 12.5px;
 }
+
+/* new-version notice */
+#update-notice {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 10px 16px;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  font-size: 13.5px;
+}
+#update-notice .update-close {
+  border: none;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 18px;
+  line-height: 1;
+  padding: 2px 6px;
+}

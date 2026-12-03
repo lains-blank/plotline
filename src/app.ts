@@ -9,6 +9,7 @@ import { parseCellGrid, parseTabular, PastedTable } from './paste';
 import { allocParams, regModel, regressionLatex } from './math/regmodels';
 import { displayName, nameToLatex } from './math/names';
 import { isMac, shortcutLabel } from './platform';
+import { checkForUpdate } from './update';
 import { COLORS } from './types';
 import type { ExprItem, GraphDoc, Item, Settings, SliderCfg, Style, TableItem, Viewport } from './types';
 import { closePopover, h, ICONS, menu, openPopover, toast } from './ui/dom';
@@ -75,6 +76,18 @@ export class App implements AppApi {
     this.bindChrome();
     this.updateTitle();
     this.startAnimationIfNeeded();
+    // desktop app only: tell the user about a newer release (once per launch, silent on failure)
+    if (this.native) setTimeout(() => void this.checkUpdates(), 3000);
+  }
+
+  private async checkUpdates() {
+    if (!this.doc.settings.checkUpdates) return;
+    const u = await checkForUpdate(__APP_VERSION__, (...a) => fetch(...a));
+    if (!u || document.getElementById('update-notice')) return;
+    const close = h('button', { class: 'update-close', title: 'Dismiss', onclick: () => note.remove() }, '×');
+    const dl = h('button', { class: 'btn primary', onclick: () => (window.open(u.url), note.remove()) }, 'Download');
+    const note = h('div', { id: 'update-notice', role: 'status' }, h('span', {}, `Plotline v${u.version} is available`), dl, close);
+    document.body.append(note);
   }
 
   // ---------- AppApi ----------

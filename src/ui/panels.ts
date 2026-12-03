@@ -165,7 +165,7 @@ export function openSettingsPopover(
   content.append(
     h('div', { class: 'pop-section' }, h('div', { class: 'pop-title' }, 'Grid'), check('Grid', 'grid'), check('Minor gridlines', 'minorGrid'), check('Axes', 'axes'), check('Axis numbers', 'axisNumbers'), check('x-axis in multiples of π', 'piLabels'), check('Lock viewport', 'lockViewport')),
     h('div', { class: 'pop-section' }, h('div', { class: 'pop-title' }, 'Angles'), angle),
-    h('div', { class: 'pop-section' }, h('div', { class: 'pop-title' }, 'Appearance'), theme),
+    h('div', { class: 'pop-section' }, h('div', { class: 'pop-title' }, 'Appearance'), theme, check('Check for new versions', 'checkUpdates')),
     h(
       'div',
       { class: 'pop-section' },

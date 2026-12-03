@@ -70,6 +70,8 @@ export interface Settings {
   theme: 'light' | 'dark';
   piLabels: boolean;
   lockViewport: boolean;
+  /** look for a newer release once per launch (desktop app only) */
+  checkUpdates: boolean;
 }
 
 export interface Viewport {

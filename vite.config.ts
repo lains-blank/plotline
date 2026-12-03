@@ -1,5 +1,7 @@
 import { defineConfig, Plugin } from 'vite';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+
+const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
 
 /** Dev-only: POST a PNG data URL to /__snap?name=x to save it (used for visual testing) */
 function snapPlugin(): Plugin {
@@ -35,6 +37,7 @@ function snapPlugin(): Plugin {
 
 export default defineConfig({
   base: './',
+  define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   plugins: [snapPlugin()],
   build: {
     outDir: 'dist',

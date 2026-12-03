@@ -68,6 +68,7 @@ export function defaultSettings(): Settings {
     theme: 'light',
     piLabels: false,
     lockViewport: false,
+    checkUpdates: true,
   };
 }
 
