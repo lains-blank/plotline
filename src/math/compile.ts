@@ -637,10 +637,8 @@ export class Compiler {
         return nary(2, 2, ([a, b]) => `R.mod(${a},${b})`);
       case 'gcd':
       case 'lcm': {
-        if (argc === 1 && args[0].t === 'L') return { c: `${args[0].c}.reduce((a,b)=>R.${name}(a,b))`, t: 'n' };
         if (argc === 2) return nary(2, 2, ([a, b]) => `R.${name}(${a},${b})`);
-        const L = asList();
-        return { c: `${L.c}.reduce((a,b)=>R.${name}(a,b))`, t: 'n' };
+        return { c: `R.${name}List(${asList().c})`, t: 'n' };
       }
       case 'nCr':
         return nary(2, 2, ([a, b]) => `R.nCr(${a},${b})`);

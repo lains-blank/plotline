@@ -28,6 +28,20 @@ export function fromSY(f: Frame, sy: number) {
 }
 
 /**
+ * Multiples k of `step` with min ≤ k·step ≤ max (grid lines and axis labels). Far from the origin
+ * k can grow past where k + 1 === k, so the list also stops there and at `limit` entries.
+ */
+export function gridTicks(min: number, max: number, step: number, limit = 2000): number[] {
+  const out: number[] = [];
+  if (!(step > 0) || !Number.isFinite(min) || !Number.isFinite(max)) return out;
+  for (let k = Math.ceil(min / step); k * step <= max; k++) {
+    out.push(k);
+    if (k + 1 === k || out.length >= limit) break;
+  }
+  return out;
+}
+
+/**
  * Adaptive sampling of an explicit function.
  * axis 'y': y = fn(x); axis 'x': x = fn(y).
  */

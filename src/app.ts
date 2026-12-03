@@ -1,6 +1,6 @@
 // Application controller
 import { DragSpec, Engine, ItemOutput } from './engine';
-import { emptyDoc, EXAMPLES, newColumn, newExpr, newNote, newTable, resetColors, uid } from './doc';
+import { emptyDoc, EXAMPLES, newColumn, newExpr, newNote, newTable, resetColors, sanitizeViewport, uid } from './doc';
 import { GraphView, POI } from './graph/renderer';
 import { comparisonSpans, setInclusive } from './math/compare';
 import { numToLatex } from './math/format';
@@ -8,7 +8,7 @@ import { defaultSlider, snapValue, valueToT } from './slider';
 import { parseCellGrid, parseTabular, PastedTable } from './paste';
 import { allocParams, regModel, regressionLatex } from './math/regmodels';
 import { displayName, nameToLatex } from './math/names';
-import { isMac, shortcutLabel } from './platform';
+import { baseName, isMac, shortcutLabel } from './platform';
 import { checkForUpdate } from './update';
 import { COLORS } from './types';
 import type { ExprItem, GraphDoc, Item, Settings, SliderCfg, Style, TableItem, Viewport } from './types';
@@ -805,7 +805,7 @@ export class App implements AppApi {
       title: d.title ?? 'Untitled Graph',
       items: Array.isArray(d.items) ? d.items : base.items,
       settings: { ...base.settings, ...(d.settings ?? {}) },
-      viewport: d.viewport ?? base.viewport,
+      viewport: sanitizeViewport(d.viewport),
       squareView: d.squareView,
     };
     for (const it of doc.items) {
@@ -851,7 +851,7 @@ export class App implements AppApi {
 
   newGraph() {
     this.loadDoc(emptyDoc(), null);
-    this.view.setViewport(this.view.defaultViewport());
+    this.home(); // also stores the view, so autosave restores this one
     this.list.focusItem(this.doc.items[0].id);
   }
 
@@ -875,7 +875,7 @@ export class App implements AppApi {
     try {
       const d = JSON.parse(text);
       if (!Array.isArray(d.items)) throw new Error('bad');
-      if (path && (!d.title || d.title === 'Untitled Graph')) d.title = path.split(/[\\/]/).pop()!.replace(/\.(plotline|json)$/i, '');
+      if (path && (!d.title || d.title === 'Untitled Graph')) d.title = baseName(path).replace(/\.(plotline|json)$/i, '');
       this.loadDoc(d, path);
       toast('Graph opened');
     } catch {
@@ -1112,7 +1112,7 @@ export class App implements AppApi {
     });
     this.native?.onMenu((cmd) => this.command(cmd));
     this.native?.onOpenFile?.((f) => {
-      if (f.error || f.content === undefined) toast(`Couldn't open ${f.path.split('/').pop()}`);
+      if (f.error || f.content === undefined) toast(`Couldn't open ${baseName(f.path)}`);
       else this.openContent(f.content, f.path);
     });
     window.addEventListener('beforeunload', () => {

@@ -2,7 +2,7 @@
 import type { DragSpec, Graph, Pt } from '../engine';
 import { formatNumber, sup } from '../math/format';
 import type { Settings, Style, Viewport } from '../types';
-import { fillExplicitIneq, fillRegion, Frame, fromSX, fromSY, marchImplicit, Polyline, sampleExplicit, sampleParam, toSX, toSY } from './plot';
+import { fillExplicitIneq, fillRegion, Frame, fromSX, fromSY, gridTicks, marchImplicit, Polyline, sampleExplicit, sampleParam, toSX, toSY } from './plot';
 
 interface Theme {
   bg: string;
@@ -396,14 +396,14 @@ export class GraphView {
       if (this.settings.minorGrid) {
         ctx.beginPath();
         const sx = mx / dx;
-        for (let k = Math.ceil(fr.xmin / sx); k * sx <= fr.xmax; k++) {
+        for (const k of gridTicks(fr.xmin, fr.xmax, sx)) {
           if (k % dx === 0) continue;
           const px = Math.round(toSX(fr, k * sx)) + 0.5;
           ctx.moveTo(px, 0);
           ctx.lineTo(px, fr.H);
         }
         const sy = my / dy;
-        for (let k = Math.ceil(fr.ymin / sy); k * sy <= fr.ymax; k++) {
+        for (const k of gridTicks(fr.ymin, fr.ymax, sy)) {
           if (k % dy === 0) continue;
           const py = Math.round(toSY(fr, k * sy)) + 0.5;
           ctx.moveTo(0, py);
@@ -414,12 +414,12 @@ export class GraphView {
         ctx.stroke();
       }
       ctx.beginPath();
-      for (let k = Math.ceil(fr.xmin / mx); k * mx <= fr.xmax; k++) {
+      for (const k of gridTicks(fr.xmin, fr.xmax, mx)) {
         const px = Math.round(toSX(fr, k * mx)) + 0.5;
         ctx.moveTo(px, 0);
         ctx.lineTo(px, fr.H);
       }
-      for (let k = Math.ceil(fr.ymin / my); k * my <= fr.ymax; k++) {
+      for (const k of gridTicks(fr.ymin, fr.ymax, my)) {
         const py = Math.round(toSY(fr, k * my)) + 0.5;
         ctx.moveTo(0, py);
         ctx.lineTo(fr.W, py);
@@ -466,7 +466,7 @@ export class GraphView {
       ly = fr.H - pad;
       xBase = 'bottom';
     }
-    for (let k = Math.ceil(fr.xmin / mx); k * mx <= fr.xmax; k++) {
+    for (const k of gridTicks(fr.xmin, fr.xmax, mx)) {
       if (k === 0) continue;
       const px = toSX(fr, k * mx);
       const text = pi ? piLabel(k, mx / Math.PI) : fmt(k * mx, mx);
@@ -482,7 +482,7 @@ export class GraphView {
       lx = fr.W - pad;
       yAlign = 'right';
     }
-    for (let k = Math.ceil(fr.ymin / my); k * my <= fr.ymax; k++) {
+    for (const k of gridTicks(fr.ymin, fr.ymax, my)) {
       if (k === 0) continue;
       const py = toSY(fr, k * my);
       label(fmt(k * my, my), lx, py, yAlign, 'middle');
@@ -1144,14 +1144,19 @@ export class GraphView {
 
   zoomAt(sx: number, sy: number, factor: number) {
     const fr = this.frame();
-    const wx = fromSX(fr, sx);
-    const wy = fromSY(fr, sy);
-    const { xmin, xmax, ymin, ymax } = this.vp;
-    const nw = (xmax - xmin) * factor;
-    const nh = (ymax - ymin) * factor;
-    if (nw < 1e-12 || nw > 1e14) return;
-    const nx = wx - (sx / fr.W) * nw;
-    const ny = wy - ((fr.H - sy) / fr.H) * nh;
+    this.zoomFrom(this.vp, fromSX(fr, sx), fromSY(fr, sy), sx, sy, factor);
+  }
+
+  /**
+   * Scale `base` by `factor` so the world point (wx, wy) ends up under the screen point (sx, sy).
+   * Wheel, buttons and pinch share this, and with it the zoom limits.
+   */
+  private zoomFrom(base: Viewport, wx: number, wy: number, sx: number, sy: number, factor: number) {
+    const nw = (base.xmax - base.xmin) * factor;
+    const nh = (base.ymax - base.ymin) * factor;
+    if (!(nw >= 1e-12 && nw <= 1e14)) return;
+    const nx = wx - (sx / this.W) * nw;
+    const ny = wy - ((this.H - sy) / this.H) * nh;
     this.vp = { xmin: nx, xmax: nx + nw, ymin: ny, ymax: ny + nh };
     this.interacting();
     this.invalidate();
@@ -1180,6 +1185,13 @@ export class GraphView {
       this.downAt = { x: p.x, y: p.y, t: performance.now() };
       if (this.pointers.size === 2) {
         const [a, b] = [...this.pointers.values()];
+        // a second finger ends any one-finger trace
+        this.trace = null;
+        this.invalidateOverlay();
+        if (this.settings.lockViewport) {
+          this.mode = 'none';
+          return;
+        }
         this.mode = 'pinch';
         this.pinchStart = { d: Math.hypot(a.x - b.x, a.y - b.y), vp: { ...this.vp }, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
         return;
@@ -1232,21 +1244,9 @@ export class GraphView {
         const [a, b] = [...this.pointers.values()];
         const d = Math.hypot(a.x - b.x, a.y - b.y);
         const s = this.pinchStart;
-        const factor = s.d / Math.max(d, 1);
-        const cx = (a.x + b.x) / 2;
-        const cy = (a.y + b.y) / 2;
-        const W = s.vp.xmax - s.vp.xmin;
-        const H = s.vp.ymax - s.vp.ymin;
-        const wx = s.vp.xmin + (s.cx / this.W) * W;
-        const wy = s.vp.ymin + ((this.H - s.cy) / this.H) * H;
-        const nw = W * factor,
-          nh = H * factor;
-        const nx = wx - (cx / this.W) * nw;
-        const ny = wy - ((this.H - cy) / this.H) * nh;
-        this.vp = { xmin: nx, xmax: nx + nw, ymin: ny, ymax: ny + nh };
-        this.interacting();
-        this.invalidate();
-        this.cb.onViewportChange(this.vp);
+        // the world point under the fingers' starting midpoint follows their current midpoint
+        const fr0 = { ...s.vp, W: this.W, H: this.H };
+        this.zoomFrom(s.vp, fromSX(fr0, s.cx), fromSY(fr0, s.cy), (a.x + b.x) / 2, (a.y + b.y) / 2, s.d / Math.max(d, 1));
         return;
       }
       if (this.mode === 'pan' && prev) {

@@ -1,5 +1,5 @@
 // Document factories and example graphs
-import { COLORS, ExprItem, GraphDoc, NoteItem, Settings, TableColumn, TableItem } from './types';
+import { COLORS, ExprItem, GraphDoc, NoteItem, Settings, TableColumn, TableItem, Viewport } from './types';
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -71,19 +71,29 @@ export function defaultSettings(): Settings {
   };
 }
 
+const DEFAULT_VIEWPORT: Viewport = { xmin: -10, xmax: 10, ymin: -7, ymax: 7 };
+
+/** A viewport read from a file or autosave, or the default view if it is missing or unusable */
+export function sanitizeViewport(vp: unknown): Viewport {
+  const v = vp as Partial<Record<keyof Viewport, unknown>> | null | undefined;
+  const ok = (a: unknown, b: unknown) => typeof a === 'number' && typeof b === 'number' && Number.isFinite(a) && Number.isFinite(b) && a < b;
+  if (!v || !ok(v.xmin, v.xmax) || !ok(v.ymin, v.ymax)) return { ...DEFAULT_VIEWPORT };
+  return { xmin: v.xmin as number, xmax: v.xmax as number, ymin: v.ymin as number, ymax: v.ymax as number };
+}
+
 export function emptyDoc(): GraphDoc & { title?: string } {
   resetColors();
   return {
     version: 1,
     items: [newExpr('')],
     settings: defaultSettings(),
-    viewport: { xmin: -10, xmax: 10, ymin: -7, ymax: 7 },
+    viewport: { ...DEFAULT_VIEWPORT },
     title: 'Untitled Graph',
   };
 }
 
 function docOf(title: string, items: GraphDoc['items'], vp?: GraphDoc['viewport'], settings: Partial<Settings> = {}): GraphDoc & { title: string } {
-  return { version: 1, title, items, settings: { ...defaultSettings(), ...settings }, viewport: vp ?? { xmin: -10, xmax: 10, ymin: -7, ymax: 7 } };
+  return { version: 1, title, items, settings: { ...defaultSettings(), ...settings }, viewport: vp ?? { ...DEFAULT_VIEWPORT } };
 }
 
 export interface Example {

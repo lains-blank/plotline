@@ -11,3 +11,8 @@ export function shortcutLabel(text: string, mac: boolean): string {
   if (!mac) return text;
   return text.replace(/Ctrl\+(Shift\+)?([A-Za-z0-9=-]+)/g, (_m, shift: string | undefined, key: string) => `${shift ? '⇧' : ''}⌘${key}`);
 }
+
+/** Last part of a file path, with either separator ("C:\\graphs\\a.plotline" → "a.plotline") */
+export function baseName(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path;
+}

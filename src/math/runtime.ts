@@ -100,6 +100,9 @@ export function lcm(a: number, b: number): number {
   if (!a || !b) return 0;
   return Math.abs(a * b) / gcd(a, b);
 }
+/** gcd / lcm of a whole list (undefined for an empty one) */
+export const gcdList = (L: number[]) => (L.length ? L.reduce(gcd) : NaN);
+export const lcmList = (L: number[]) => (L.length ? L.reduce(lcm) : NaN);
 
 export function nCr(n: number, r: number): number {
   if (Number.isInteger(n) && Number.isInteger(r)) {
