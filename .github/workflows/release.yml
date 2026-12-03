@@ -57,6 +57,23 @@ jobs:
       - name: macOS app is signed
         if: runner.os == 'macOS'
         run: codesign --verify --deep --strict --verbose=2 release/mac-universal/Plotline.app
+      - name: install.sh installs the dmg and clears quarantine (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME"
+          dmg=$(ls release/Plotline-*.dmg)
+          xattr -w com.apple.quarantine "0081;00000000;Safari;" "$dmg"   # as if downloaded
+          sh scripts/install.sh --from "$dmg"
+          test -d "$HOME/Applications/Plotline.app"
+          if xattr -p com.apple.quarantine "$HOME/Applications/Plotline.app" 2>/dev/null; then echo "still quarantined"; exit 1; fi
+      - name: install.sh installs the AppImage (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME"
+          sh scripts/install.sh --from "$(ls release/Plotline-*.AppImage)"
+          test -x "$HOME/.local/bin/plotline"
+          test -x "$HOME/.local/share/plotline/app/plotline"
+          grep -q 'MimeType=application/x-plotline;' "$HOME/.local/share/applications/plotline.desktop"
       - name: Launch the built app once
         timeout-minutes: 5
         env:
