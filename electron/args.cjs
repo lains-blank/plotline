@@ -16,7 +16,11 @@ function fileFromArgv(argv, cwd, isPackaged) {
     let a = args[i];
     if (!a || a.startsWith('-')) continue; // flags, macOS -psn_… arguments
     if (a.startsWith('file://')) {
-      a = decodeURIComponent(new URL(a).pathname);
+      try {
+        a = decodeURIComponent(new URL(a).pathname);
+      } catch {
+        continue; // malformed URL: not something we can open
+      }
       if (/^\/[a-zA-Z]:\//.test(a)) a = a.slice(1).replace(/\//g, '\\'); // file:///C:/… on Windows
     }
     if (!/\.(plotline|json)$/i.test(a)) continue;

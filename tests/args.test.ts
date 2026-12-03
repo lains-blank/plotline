@@ -23,4 +23,9 @@ describe('graph file passed on the command line', () => {
   it('accepts .json graphs too', () => {
     expect(fileFromArgv(['/opt/Plotline/plotline', '/tmp/a.json'], '/', true)).toBe('/tmp/a.json');
   });
+  it('skips a malformed file:// argument instead of crashing at startup', () => {
+    const argv = ['/opt/Plotline/plotline', '/home/u/a.plotline', 'file:///home/u/bad%E0%A4%A.plotline'];
+    expect(fileFromArgv(argv, '/', true)).toBe('/home/u/a.plotline');
+    expect(fileFromArgv(['/opt/Plotline/plotline', 'file://[bad'], '/', true)).toBeNull();
+  });
 });
