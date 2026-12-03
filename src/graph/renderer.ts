@@ -2,7 +2,7 @@
 import type { DragSpec, Graph, Pt } from '../engine';
 import { formatNumber, sup } from '../math/format';
 import type { Settings, Style, Viewport } from '../types';
-import { fillExplicitIneq, fillRegion, Frame, fromSX, fromSY, gridTicks, marchImplicit, Polyline, sampleExplicit, sampleParam, toSX, toSY } from './plot';
+import { fillExplicitIneq, fillRegion, Frame, fromSX, fromSY, GridMemo, gridTicks, marchImplicit, Polyline, sampleExplicit, sampleParam, toSX, toSY } from './plot';
 
 interface Theme {
   bg: string;
@@ -214,6 +214,8 @@ export class GraphView {
   private settleTimer = 0;
   /** implicit-curve grid cell (px) of the current render: 6 while interacting with slow graphs, else 4 */
   private cell = 4;
+  /** implicit grids evaluated so far in the current render */
+  private grids: GridMemo | undefined;
 
   private interacting() {
     this.fastUntil = performance.now() + 150;
@@ -347,6 +349,15 @@ export class GraphView {
     ctx.fillRect(0, 0, W, H);
     const fr = this.frame();
     this.cell = performance.now() < this.fastUntil && this.lastRenderMs > 6 ? 6 : 4;
+    this.grids = new Map();
+    try {
+      this.drawAll(fr);
+    } finally {
+      this.grids = undefined;
+    }
+  }
+
+  private drawAll(fr: Frame) {
     if (this.settings.grid) this.drawGrid(fr, false);
     this.curves = [];
     this.pointsDrawn = [];
@@ -592,7 +603,7 @@ export class GraphView {
         const subs = g.list ? this.listCount(g.fn, [0, 0]) : 1;
         for (let i = 0; i < subs; i++) {
           const f = g.list ? (x: number, y: number) => g.fn(x, y)[i] : g.fn;
-          const lines = marchImplicit(f, fr, this.cell);
+          const lines = marchImplicit(f, fr, this.cell, this.grids);
           this.curves.push({ graph: g, sub: i, lines });
           this.setStroke(s);
           this.strokeLines(lines);
@@ -602,7 +613,7 @@ export class GraphView {
       }
       case 'region': {
         g.bounds.forEach((b, i) => {
-          const lines = marchImplicit(b.fn, fr, this.cell);
+          const lines = marchImplicit(b.fn, fr, this.cell, this.grids);
           this.curves.push({ graph: g, sub: i, lines });
           this.setStroke(s, b.strict);
           this.strokeLines(lines);
@@ -671,7 +682,7 @@ export class GraphView {
     const s = g.style;
     ctx.fillStyle = this.colorOf(s);
     ctx.globalAlpha = s.fillOpacity;
-    if (g.kind === 'region') fillRegion(ctx, g.margin, fr, this.cell);
+    if (g.kind === 'region') fillRegion(ctx, g.margin, fr, this.cell, this.grids);
     else if (g.kind === 'ineq') fillExplicitIneq(ctx, g.bounds, fr, g.axis, 2);
     else if (g.kind === 'polygon') {
       const pts = g.get();

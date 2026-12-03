@@ -92,3 +92,21 @@ describe('redraw frequency', () => {
     expect(render).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('implicit grids', () => {
+  it("a region's fill and boundary share one grid evaluation", async () => {
+    const { fillRegion, marchImplicit } = await import('../src/graph/plot');
+    const fr = { xmin: -10, xmax: 10, ymin: -7.5, ymax: 7.5, W: 400, H: 300 };
+    let evals = 0;
+    const F = (x: number, y: number) => (evals++, 16 - x * x - y * y);
+    const alone = marchImplicit(F, fr, 4);
+    const once = evals;
+    evals = 0;
+    const memo = new Map();
+    const ctx = new Proxy({}, { get: () => () => {} }) as CanvasRenderingContext2D;
+    fillRegion(ctx, F, fr, 4, memo);
+    const shared = marchImplicit(F, fr, 4, memo);
+    expect(shared).toEqual(alone);
+    expect(evals).toBeLessThan(once * 1.1);
+  });
+});

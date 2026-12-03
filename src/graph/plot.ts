@@ -295,6 +295,19 @@ function makeGrid(F: (x: number, y: number) => number, fr: Frame, cell: number):
   return { cols, rows, cell, vals, xs, ys };
 }
 
+/** Grids already evaluated during one render, by function (a region's fill and boundary share one) */
+export type GridMemo = Map<(x: number, y: number) => number, { grid: Grid; es: EdgeSolver }>;
+
+function gridFor(F: (x: number, y: number) => number, fr: Frame, cell: number, memo?: GridMemo) {
+  let c = memo?.get(F);
+  if (!c || c.grid.cell !== cell) {
+    const grid = makeGrid(F, fr, cell);
+    c = { grid, es: new EdgeSolver(grid, F) };
+    memo?.set(F, c);
+  }
+  return c;
+}
+
 // segment table: for case index (TL=8,TR=4,BR=2,BL=1) list of edge pairs; edges: 0=top 1=right 2=bottom 3=left
 const CASES: number[][][] = [
   [], [[3, 2]], [[2, 1]], [[3, 1]], [[0, 1]], [[3, 0], [2, 1]], [[0, 2]], [[3, 0]],
@@ -421,9 +434,8 @@ class EdgeSolver {
 }
 
 /** Implicit curve F(x,y)=0 → polylines (screen coords) */
-export function marchImplicit(F: (x: number, y: number) => number, fr: Frame, cell = 4): Polyline[] {
-  const g = makeGrid(F, fr, cell);
-  const es = new EdgeSolver(g, F);
+export function marchImplicit(F: (x: number, y: number) => number, fr: Frame, cell = 4, memo?: GridMemo): Polyline[] {
+  const { grid: g, es } = gridFor(F, fr, cell, memo);
   const { cols, rows, vals } = g;
   const W1 = cols + 1;
   // Crossing points live on grid edges. An edge is shared by at most two cells and each cell joins
@@ -504,9 +516,8 @@ export function marchImplicit(F: (x: number, y: number) => number, fr: Frame, ce
 }
 
 /** Fill region where G(x,y) > 0. Draws into the given path. */
-export function fillRegion(ctx: CanvasRenderingContext2D, G: (x: number, y: number) => number, fr: Frame, cell = 4) {
-  const g = makeGrid(G, fr, cell);
-  const es = new EdgeSolver(g, G);
+export function fillRegion(ctx: CanvasRenderingContext2D, G: (x: number, y: number) => number, fr: Frame, cell = 4, memo?: GridMemo) {
+  const { grid: g, es } = gridFor(G, fr, cell, memo);
   const { cols, rows, vals } = g;
   const W1 = cols + 1;
   const inside = (v: number) => v > 0;
