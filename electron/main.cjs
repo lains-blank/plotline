@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const { buildMenuTemplate } = require('./menu.cjs');
 const { fileFromArgv } = require('./args.cjs');
 const { createDispatcher } = require('./dispatch.cjs');
+const { wantsFrame } = require('./frame.cjs');
 
 const isDev = !!process.env.VITE_DEV_SERVER_URL;
 let win = null;
@@ -103,6 +104,7 @@ function createWindow() {
     minWidth: 700,
     minHeight: 480,
     title: 'Plotline',
+    frame: wantsFrame(process.env),
     backgroundColor: '#ffffff',
     icon: path.join(__dirname, '..', 'build', 'icon.png'),
     webPreferences: {
